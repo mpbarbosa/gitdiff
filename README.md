@@ -1,2 +1,2 @@
 # gitdiff
-App to watch the git diffs
+Git diff viewer
