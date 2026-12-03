@@ -1,0 +1,20 @@
+{
+	"name": "@gitdiff/core",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Git access, parsing and graph layout for gitdiff. No UI code.",
+	"type": "module",
+	"license": "MIT",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json"
+	}
+}
