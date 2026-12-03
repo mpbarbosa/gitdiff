@@ -1,0 +1,32 @@
+{
+	"name": "@gitdiff/tui",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Full-screen terminal UI for gitdiff, built with Ink.",
+	"type": "module",
+	"license": "MIT",
+	"bin": {
+		"gitdiff": "./dist/cli.js"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json"
+	},
+	"dependencies": {
+		"@gitdiff/core": "0.0.0",
+		"ink": "^8.0.0",
+		"react": "^19.3.1"
+	},
+	"devDependencies": {
+		"@types/react": "^19.3.3",
+		"ink-testing-library": "^4.0.0"
+	}
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+# Output of `npm run fixtures` when no directory is given
+.fixtures/

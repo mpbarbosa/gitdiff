@@ -4,13 +4,13 @@ A read-only, full-screen terminal viewer for a repository's history: browse comm
 
 ## Guiding decisions
 
-| Decision | Choice | Why |
-| --- | --- | --- |
-| Language | TypeScript on Node 22 | Matches the rest of the toolchain (`gitx`, `olinda_*`); one language across core and UI. |
-| How to read git | Spawn the `git` binary and parse its output | Handles every repo feature (packfiles, commit-graph, shallow clones, worktrees, mailmap, `.git` files) for free and is fast. `isomorphic-git` and libgit2 bindings lag behind on these. |
-| Front end | Full-screen terminal UI built with Ink | Same framework as `gitx`, so components and habits carry over in both directions. |
-| Architecture | `core` package (git access, parsing, graph layout) with no UI code; `tui` package on top | Keeps the hard part testable in isolation, and lets `gitx` embed the log view later instead of maintaining its own. |
-| Scope | Read only | Writing (commit, rebase, push) is `gitx`'s job. |
+| Decision        | Choice                                                                                   | Why                                                                                                                                                                                     |
+| --------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language        | TypeScript on Node 22                                                                    | Matches the rest of the toolchain (`gitx`, `olinda_*`); one language across core and UI.                                                                                                |
+| How to read git | Spawn the `git` binary and parse its output                                              | Handles every repo feature (packfiles, commit-graph, shallow clones, worktrees, mailmap, `.git` files) for free and is fast. `isomorphic-git` and libgit2 bindings lag behind on these. |
+| Front end       | Full-screen terminal UI built with Ink                                                   | Same framework as `gitx`, so components and habits carry over in both directions.                                                                                                       |
+| Architecture    | `core` package (git access, parsing, graph layout) with no UI code; `tui` package on top | Keeps the hard part testable in isolation, and lets `gitx` embed the log view later instead of maintaining its own.                                                                     |
+| Scope           | Read only                                                                                | Writing (commit, rebase, push) is `gitx`'s job.                                                                                                                                         |
 
 Prior art worth studying for interaction design: `tig`, `lazygit`, `gitui`, and `git log --graph` itself.
 
