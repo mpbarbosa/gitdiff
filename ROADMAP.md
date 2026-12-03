@@ -1,0 +1,121 @@
+# Roadmap: git log viewer
+
+A read-only, full-screen terminal viewer for a repository's history: browse commits, see the branch graph, open any commit and read its diff. The log is the way in; the diff is where the user ends up, which is why this lives in `gitdiff`.
+
+## Guiding decisions
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Language | TypeScript on Node 22 | Matches the rest of the toolchain (`gitx`, `olinda_*`); one language across core and UI. |
+| How to read git | Spawn the `git` binary and parse its output | Handles every repo feature (packfiles, commit-graph, shallow clones, worktrees, mailmap, `.git` files) for free and is fast. `isomorphic-git` and libgit2 bindings lag behind on these. |
+| Front end | Full-screen terminal UI built with Ink | Same framework as `gitx`, so components and habits carry over in both directions. |
+| Architecture | `core` package (git access, parsing, graph layout) with no UI code; `tui` package on top | Keeps the hard part testable in isolation, and lets `gitx` embed the log view later instead of maintaining its own. |
+| Scope | Read only | Writing (commit, rebase, push) is `gitx`'s job. |
+
+Prior art worth studying for interaction design: `tig`, `lazygit`, `gitui`, and `git log --graph` itself.
+
+## Phases
+
+Sizes are relative: **S** is a few sessions, **M** about a week of focused work, **L** two or more.
+
+### Phase 0: Foundations (S)
+
+- Scaffold a workspace: `packages/core` and `packages/tui`.
+- Vitest, `ink-testing-library`, ESLint, Prettier, `tsc --noEmit`, GitHub Actions running all of them.
+- **Fixture repo builder**: a script that creates throwaway repos covering the cases parsers get wrong: merges, octopus merges, empty commits, renames, binary files, non-UTF-8 messages, wide characters and emoji in names and subjects, very long subjects, tags on non-HEAD commits, detached HEAD, a shallow clone, an empty repo.
+
+**Done when** CI is green on an empty test and the fixtures build reproducibly.
+
+### Phase 1: Git data layer (M)
+
+- `listCommits({ ref, skip, limit })` from `git log` with a NUL-separated `--format` (`%H %P %an %ae %at %cn %ce %ct %D %s %b`), streamed rather than buffered.
+- `listRefs()` from `git for-each-ref`; resolve HEAD, branches, remotes, tags.
+- `getCommit(hash)`: metadata, full message, changed files with `--numstat` and `--name-status -M`.
+- `getDiff(hash, path?)`: unified diff from `git show` / `git diff-tree -p`, parsed into files, hunks and lines.
+- Clear errors for: not a repo, empty repo, unknown ref, git missing or too old.
+- **Safety from day one** (see the checklist below): `execFile` with an argument array, `--end-of-options` before user-supplied refs, and control characters stripped from every string that reaches the screen.
+
+**Done when** every function is covered against the fixture repos and the first 1,000 commits of a large real repo parse correctly.
+
+### Phase 2: MVP viewer (M)
+
+- `gitdiff [path]` opens a full-screen view in the terminal's alternate screen and restores the terminal cleanly on exit, crash or `Ctrl+C`.
+- Layout: a commit list (short hash, subject, author, relative date, ref badges) above a detail pane with metadata, the file list and a unified diff. `Tab` switches focus between panes.
+- **Windowed rendering**: only the rows on screen are rendered, so Ink stays fast regardless of history length. More commits load as you scroll.
+- Keyboard: `j`/`k` and arrows to move, `PgUp`/`PgDn`, `g`/`G` for top and bottom, `Enter` to open, `q` to go back or quit, `?` for a help overlay.
+- Handles terminal resize and correct column widths for wide characters (`string-width`).
+
+**Done when** you can open this repo and `gitx`, scroll the full history and read any commit's diff, in a terminal 80 columns wide and in a wide one.
+
+### Phase 3: Navigation and filtering (M)
+
+- Ref picker (branch, tag, remote branch, or "all refs").
+- Filters: author, date range, message text (`--grep`), path (`-- <path>`), content change (`-S` / `-G`), editable from inside the UI.
+- File history with `--follow` across renames.
+- The same filters as command-line arguments that mirror `git log`, so `gitdiff --author=ana main -- src/` opens straight into that view.
+- `/` to search the loaded list, `n`/`N` for next and previous match.
+
+**Done when** each filter matches what the equivalent `git log` command returns on the fixtures.
+
+### Phase 4: Commit graph (L)
+
+- Lane assignment in `core`: give each commit a column and each parent edge a path, computed incrementally so it still works with paginated loading.
+- Draw it in the left margin of the commit list with Unicode box-drawing characters (`●`, `│`, `├`, `╮`, `╯`) and an ASCII fallback for terminals that need it.
+- Stable colour per branch; cap the graph width and fold extra lanes so wide histories don't push the subject off screen.
+- Toggles: `--first-parent`, topological vs date order, show or hide remote branches.
+
+**Done when** the graph matches `git log --graph` on every fixture, including octopus merges, and scrolls without lag at 10k commits.
+
+This is the riskiest phase. Prototype the layout algorithm against fixtures before building any UI for it.
+
+### Phase 5: Diff quality (M)
+
+- Unified mode always; side-by-side when the terminal is wide enough (about 160 columns), with an automatic fallback.
+- Syntax highlighting turned into ANSI colours, and word-level changes within a line shown with background colour.
+- Ignore-whitespace toggle; rename and copy detection (`-M -C`).
+- Binary files summarised by size change; large diffs collapsed by default, expanded on demand.
+- Compare any two commits or refs (`A..B`, `A...B`).
+- Optional: send the current diff to an external pager such as `delta` or `less`, and return to the viewer when it exits.
+
+**Done when** the diffs agree with `git diff` output on the fixtures, including renames and binaries.
+
+### Phase 6: Performance at scale (M)
+
+- Benchmark on a very large repo (the Linux kernel, about 1.3M commits).
+- Budgets: first screen drawn in under 300 ms; a keypress redraws in under 50 ms; opening a commit in under 200 ms.
+- Tools: streaming and pagination end to end, caching keyed by hash (commits never change), a worker thread for parsing and graph layout so input never blocks, and a hint to run `git commit-graph write` when it is missing.
+
+**Done when** the budgets hold on the benchmark repo and a CI job catches regressions on a mid-sized one.
+
+### Phase 7: Live updates and polish (M)
+
+- Watch `HEAD`, `refs/` and `packed-refs`; refresh the view when the repo changes underneath (for example, after a commit made in `gitx`).
+- Blame view for a file at a given commit.
+- Colour handling: detect 16, 256 and truecolor support, honour `NO_COLOR`, and offer themes for light and dark terminals.
+- Configurable key bindings, `.mailmap` support, optional mouse scrolling and clicking.
+- Copy the selected hash to the clipboard (OSC 52, which also works over SSH).
+
+### Phase 8: Release (S)
+
+- Publish to npm so `npx gitdiff` works.
+- README with screenshots or a recorded demo (asciinema or `vhs`), a changelog, semantic versioning.
+- Optional later: a single executable (Node SEA or `bun build --compile`) so users don't need Node installed.
+
+## Security checklist
+
+- **Terminal escape injection.** Commit messages, author names, branch names and file contents come from other people. Strip or make visible every control character, including ANSI escape sequences, before drawing it. Otherwise a crafted commit can recolour the screen, rewrite the title bar, or push text into the clipboard.
+- **Option injection.** Always `execFile` with an argument array, never a shell string. Put `--end-of-options` before user-supplied refs and validate hashes, so a ref named `--output=...` cannot become a git option.
+- **No writes.** No code path runs a git command that changes the repository.
+- **External pager.** Run only the program the user configured, with the diff on stdin, never built from repository data.
+
+## Non-goals
+
+- Writing to the repository (commit, rebase, push, stash).
+- GitHub or GitLab features (PRs, issues, CI status).
+- A graphical or web interface.
+
+## Open questions
+
+- Should `gitdiff` stay a standalone command, or ship mainly as a log view that `gitx` embeds (replacing its `[l]` raw `git log` output)? The `core`/`tui` split supports both. The choice only affects packaging in Phase 8.
+- Should the graph come before filtering (swap Phases 3 and 4)? The graph is the more visible feature; filtering is more useful day to day.
+- Should it build on `pajussara_tui_comp`, which `gitx` already uses, or keep its own components and only share `core`?
