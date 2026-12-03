@@ -40,4 +40,4 @@ jobs:
         run: npm run build
 
       - name: Smoke-test the built CLI
-        run: node packages/tui/dist/cli.js
+        run: node packages/tui/dist/cli.js --version && node packages/tui/dist/cli.js --help
