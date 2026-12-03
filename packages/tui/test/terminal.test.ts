@@ -20,9 +20,18 @@ function runWithKey(
 	key: string
 ): Promise<{output: string; code: number | null}> {
 	const command = `stty rows 24 cols 80; exec node --import tsx packages/tui/src/cli.tsx '${repo}'`;
-	const child = spawn('script', ['-qfec', command, '/dev/null'], {cwd: root});
+	// CI=true is set on CI runners and in some shells; it must not stop the view from drawing.
+	const child = spawn('script', ['-qfec', command, '/dev/null'], {
+		cwd: root,
+		env: {...process.env, CI: 'true'}
+	});
 	let output = '';
 	let sent = false;
+	// script reports its own failures (no pty, for example) on stderr.
+	child.stderr.on(
+		'data',
+		(chunk: Buffer) => (output += chunk.toString('utf8'))
+	);
 	child.stdout.on('data', (chunk: Buffer) => {
 		output += chunk.toString('utf8');
 		// Wait for the first commit to be drawn, so the key reaches a running view.
@@ -34,7 +43,9 @@ function runWithKey(
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => {
 			child.kill();
-			reject(new Error(`gitdiff did not exit. Output:\n${output}`));
+			reject(
+				new Error(`gitdiff did not exit. Output:\n${JSON.stringify(output)}`)
+			);
 		}, 20_000);
 		child.on('close', (code) => {
 			clearTimeout(timer);
