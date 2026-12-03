@@ -37,6 +37,14 @@ Sizes are relative: **S** is a few sessions, **M** about a week of focused work,
 
 **Done when** every function is covered against the fixture repos and the first 1,000 commits of a large real repo parse correctly.
 
+Decisions made while building it:
+
+- Ref badges come from `listRefs()` joined by hash (`refsByCommit`), not from `%D`: ref names may contain commas, so `%D` cannot be split reliably. `listCommits` also leaves out `%b`; only `getCommit` reads the body.
+- Merges are diffed against their first parent (what the merge brought into the branch). `git diff-tree -m --first-parent` still diffs against every parent, so the parent is named explicitly.
+- Data stays raw; `sanitizeForTerminal` is applied where text is drawn. Paths and ref names have to survive intact to be passed back to git.
+- git runs with user config that changes output or runs programs overridden (`core.quotePath`, colour, log encoding, `log.showSignature`, `core.fsmonitor`), external diff and textconv drivers off, `GIT_OPTIONAL_LOCKS=0` so it never refreshes the index, and literal pathspecs.
+- Minimum git is 2.24, for `--end-of-options`.
+
 ### Phase 2: MVP viewer (M)
 
 - `gitdiff [path]` opens a full-screen view in the terminal's alternate screen and restores the terminal cleanly on exit, crash or `Ctrl+C`.

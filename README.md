@@ -8,9 +8,25 @@ A read-only terminal viewer for git history and diffs. See [ROADMAP.md](ROADMAP.
 - `packages/tui`: the Ink terminal UI and the `gitdiff` command.
 - `scripts/fixtures`: builds the throwaway test repositories.
 
+## Using the core package
+
+```ts
+import {openRepository, refsByCommit, sanitizeForTerminal} from '@gitdiff/core';
+
+const repo = await openRepository('/path/to/repo');
+const {head, refs} = await repo.listRefs();
+for await (const commit of repo.listCommits({ref: 'main', limit: 100})) {
+	console.log(sanitizeForTerminal(commit.subject));
+}
+const details = await repo.getCommit(hash); // message and changed files
+const diff = await repo.getDiff(hash); // files, hunks and lines
+```
+
+Strings come back exactly as git stored them. Pass anything you print through `sanitizeForTerminal`, because commit messages, names, paths and file contents can carry escape sequences. Failures are `GitError` subclasses: `GitNotFoundError`, `GitTooOldError`, `NotARepositoryError`, `EmptyRepositoryError`, `UnknownRevisionError` and `InvalidHashError`.
+
 ## Development
 
-Requires Node 22.12 or newer and git 2.28 or newer.
+Requires Node 22.12 or newer. gitdiff itself needs git 2.24 or newer; building the test fixtures needs 2.28.
 
 ```bash
 npm install
@@ -35,3 +51,9 @@ npm run build
 | `shallow`  | A depth-2 clone of `linear`.                                                                      |
 
 The builds are reproducible: identities, dates and config are pinned, so the same git version always produces the same hashes.
+
+To also check the parsers against a large real repository (skipped otherwise):
+
+```bash
+GITDIFF_LARGE_REPO=/path/to/big/repo npm test
+```
