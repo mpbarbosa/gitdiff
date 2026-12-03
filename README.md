@@ -2,6 +2,30 @@
 
 A read-only terminal viewer for git history and diffs. See [ROADMAP.md](ROADMAP.md) for the plan.
 
+## Usage
+
+```bash
+npm install && npm run build
+node packages/tui/dist/cli.js [path]
+```
+
+The screen shows the commit list on top and the selected commit below: its metadata, message, changed files and diff.
+
+| Key                  | In the commit list              | In the detail pane |
+| -------------------- | ------------------------------- | ------------------ |
+| `j` / `↓`, `k` / `↑` | Next or previous commit         | Scroll a line      |
+| `PgDn` / `Ctrl+F`    | Page down                       | Page down          |
+| `Space`              | Page down                       | Page down          |
+| `PgUp` / `Ctrl+B`    | Page up                         | Page up            |
+| `g` / `Home`         | First commit                    | Top                |
+| `G` / `End`          | Last commit (loads all history) | Bottom             |
+| `Enter`              | Move into the detail pane       |                    |
+| `Tab`                | Switch pane                     | Switch pane        |
+| `q`                  | Quit                            | Back to the list   |
+| `Esc`                |                                 | Back to the list   |
+| `?`                  | Help                            | Help               |
+| `Ctrl+C`             | Quit                            | Quit               |
+
 ## Layout
 
 - `packages/core`: git access, parsing and graph layout. No UI code.

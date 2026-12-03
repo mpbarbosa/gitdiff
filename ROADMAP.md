@@ -55,6 +55,14 @@ Decisions made while building it:
 
 **Done when** you can open this repo and `gitx`, scroll the full history and read any commit's diff, in a terminal 80 columns wide and in a wide one.
 
+Decisions made while building it:
+
+- The detail pane always shows the selected commit; `Enter` moves focus into it to scroll. Details load 60 ms after the selection settles, so holding `j` does not start a git process per commit, and are cached by hash.
+- Commits come from one long-lived `git log`, read a page at a time (200 first, then 2,000). Between pages git waits on a full pipe. `G` reads the rest of the history before jumping.
+- Ink 8 does the alternate screen and restores the terminal on quit, `Ctrl+C` and signals. The CLI adds crash handling: the error is printed after the normal screen is back, where it can be read.
+- `layoutRow` is the one place repository text becomes screen text: it sanitizes, then measures and fits each row to the terminal width.
+- Only HEAD's history is listed. Other refs come with the ref picker in Phase 3.
+
 ### Phase 3: Navigation and filtering (M)
 
 - Ref picker (branch, tag, remote branch, or "all refs").

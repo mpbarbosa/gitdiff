@@ -1,0 +1,100 @@
+// Column arithmetic for terminal text. Widths are measured in terminal cells with string-width, so
+// wide characters (CJK, most emoji) count as two and combining marks as zero.
+//
+// layoutRow is the single place where repository text becomes screen text: it sanitizes every
+// segment before measuring it, so nothing reaches Ink with escape sequences in it.
+
+import {sanitizeForTerminal} from '@gitdiff/core';
+import stringWidth from 'string-width';
+
+export interface Style {
+	color?: string;
+	backgroundColor?: string;
+	bold?: boolean;
+	dimColor?: boolean;
+	inverse?: boolean;
+}
+
+export interface Segment extends Style {
+	text: string;
+	/** Exact width in cells: the text is truncated or padded to fit. Default: as wide as it is. */
+	width?: number;
+}
+
+export type Row = Segment[];
+
+/** A segment after layout: sanitized, cut to fit, with no width left to apply. */
+export type LaidOutSegment = Style & {text: string};
+
+const graphemes = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+
+export function displayWidth(text: string): number {
+	return stringWidth(text);
+}
+
+/** Cuts `text` to at most `width` cells, ending in "…" when anything was cut. */
+export function truncate(text: string, width: number): string {
+	if (width <= 0) return '';
+	if (stringWidth(text) <= width) return text;
+	let out = '';
+	let used = 0;
+	for (const {segment} of graphemes.segment(text)) {
+		const w = stringWidth(segment);
+		if (used + w > width - 1) break;
+		out += segment;
+		used += w;
+	}
+	// A wide character that did not fit leaves a gap; fill it so the column stays exact.
+	return out + ' '.repeat(width - 1 - used) + '…';
+}
+
+/** Truncates or pads `text` to exactly `width` cells. */
+export function fit(text: string, width: number): string {
+	const cut = truncate(text, width);
+	return cut + ' '.repeat(Math.max(0, width - stringWidth(cut)));
+}
+
+/** Replaces tabs with spaces up to the next multiple of `tabWidth`, counting cells. */
+export function expandTabs(text: string, tabWidth = 4): string {
+	if (!text.includes('\t')) return text;
+	let out = '';
+	let column = 0;
+	for (const {segment} of graphemes.segment(text)) {
+		if (segment === '\t') {
+			const spaces = tabWidth - (column % tabWidth);
+			out += ' '.repeat(spaces);
+			column += spaces;
+		} else {
+			out += segment;
+			column += stringWidth(segment);
+		}
+	}
+	return out;
+}
+
+/**
+ * Sanitizes every segment, then truncates and pads so the row is exactly `width` cells. The padding
+ * takes the style of `fill`, so a highlighted row is highlighted edge to edge.
+ */
+export function layoutRow(
+	row: Row,
+	width: number,
+	fill: Style = {}
+): LaidOutSegment[] {
+	const out: LaidOutSegment[] = [];
+	let used = 0;
+	for (const {text: raw, width: fixed, ...style} of row) {
+		const room = width - used;
+		if (room <= 0) break;
+		const text = sanitizeForTerminal(raw);
+		const fitted =
+			fixed === undefined
+				? truncate(text, room)
+				: fit(text, Math.min(fixed, room));
+		if (!fitted) continue;
+		out.push({...style, text: fitted});
+		used += stringWidth(fitted);
+	}
+	if (used < width) out.push({...fill, text: ' '.repeat(width - used)});
+	return out;
+}
