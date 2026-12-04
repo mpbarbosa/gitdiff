@@ -58,9 +58,10 @@ const git = (name: FixtureName, ...args: string[]) =>
 describe('App', () => {
 	it('lists commits with hash, date, author, ref badges and subject', async () => {
 		const {waitFor} = await start('linear');
+		// Refs load separately from commits, so wait for both.
 		const text = await waitFor(
-			(s) => s.includes('Initial commit'),
-			'the commit list'
+			(s) => s.includes('Initial commit') && s.includes('[HEAD → main]'),
+			'the commit list with its badges'
 		);
 		const head = git('linear', 'rev-parse', '--short=7', 'HEAD');
 		expect(text).toContain(head);
@@ -130,7 +131,7 @@ describe('App', () => {
 		await press('G');
 		const total = git('merges', 'rev-list', '--count', 'HEAD');
 		const text = await waitFor(
-			(s) => new RegExp(`\\b${total}/${total}$`, 'm').test(s),
+			(s) => new RegExp(`\\b${total}/${total}(?![+\\d])`).test(s),
 			'the whole history'
 		);
 		expect(text).toContain('Base');
@@ -178,5 +179,162 @@ describe('App', () => {
 		const text = await waitFor((s) => s.includes('[HEAD]'), 'the HEAD badge');
 		expect(text).toContain('[HEAD] Two');
 		expect(text).not.toContain('Three');
+	});
+});
+
+describe('App: choosing and filtering commits', () => {
+	const down = (n: number) => Array<string>(n).fill(keys.down);
+
+	it('starts from the query given on the command line', async () => {
+		const {waitFor} = await start('linear', {initialQuery: {author: 'José'}});
+		const text = await waitFor((s) => s.includes('1/1'), 'the filtered list');
+		expect(text).toContain('HEAD · author:José');
+		expect(text).not.toContain('Initial commit');
+	});
+
+	it('shows a tag picked in the ref picker, narrowing by typing', async () => {
+		const {waitFor, press} = await start('linear');
+		await waitFor((s) => s.includes('Initial commit'), 'the list');
+		await press('r');
+		await waitFor((s) => s.includes('v0.1  tag'), 'the picker with its refs');
+		await press('v0.2');
+		await waitFor(
+			(s) => s.includes('v0.2  tag') && !s.includes('v0.1'),
+			'the picker to narrow'
+		);
+		await press(keys.enter);
+		const text = await waitFor(
+			(s) => s.includes('v0.2  1/2 '),
+			'the tag history'
+		);
+		expect(text).toContain('Initial commit');
+		expect(text).not.toContain('Empty commit');
+	});
+
+	it('says the refs are still loading rather than that none match', async () => {
+		const real = await openRepository(fixtures.linear);
+		const repo: AppProps['repo'] = {
+			listCommits: (options) => real.listCommits(options),
+			getCommit: (hash) => real.getCommit(hash),
+			getDiff: (hash, path) => real.getDiff(hash, path),
+			listRefs: () => new Promise<never>(() => undefined)
+		};
+		const {waitFor, press} = await start('linear', {repo});
+		await waitFor((s) => s.includes('Initial commit'), 'the list');
+		await press('r', 'v0.2');
+		const text = await waitFor(
+			(s) => s.includes('Loading refs…'),
+			'the loading message'
+		);
+		expect(text).not.toContain('No ref matches.');
+	});
+
+	it('keeps an Enter that arrives in the same chunk as the text before it', async () => {
+		const {waitFor, press} = await start('linear');
+		await waitFor((s) => s.includes('Initial commit'), 'the list');
+		await press('r');
+		await waitFor((s) => s.includes('v0.1  tag'), 'the picker with its refs');
+		await press('v0.2\r');
+		await waitFor((s) => s.includes('v0.2  1/2 '), 'the tag history');
+		await press('/');
+		await waitFor((s) => s.includes('/▏'), 'the search prompt');
+		await press('Initial\r');
+		await waitFor((s) => s.includes('2/2'), 'the match selected');
+	});
+
+	it('shows all refs, including commits HEAD cannot reach', async () => {
+		const {waitFor, press} = await start('detached');
+		await waitFor((s) => s.includes('[HEAD] Two'), 'the list');
+		await press('r', keys.down, keys.enter);
+		const text = await waitFor((s) => s.includes('Three'), 'all refs');
+		expect(text).toContain('all refs');
+	});
+
+	it('applies filters from the form, and clears them with F', async () => {
+		const {waitFor, press} = await start('linear');
+		await waitFor((s) => s.includes('1/5'), 'the list');
+		await press('f');
+		await waitFor((s) => s.includes('Filter commits'), 'the form');
+		await press('José', keys.enter);
+		await waitFor(
+			(s) => s.includes('1/1') && s.includes('author:José'),
+			'the filtered list'
+		);
+		await press('F');
+		await waitFor(
+			(s) => s.includes('1/5') && !s.includes('author:'),
+			'the full list'
+		);
+	});
+
+	it('filters by path from the form', async () => {
+		const {waitFor, press} = await start('renames');
+		await waitFor((s) => s.includes('1/6'), 'the list');
+		await press('f', ...down(4), 'assets/logo.png', keys.enter);
+		await waitFor(
+			(s) => s.includes('1/3') && s.includes('-- assets/logo.png'),
+			'the path history'
+		);
+	});
+
+	it('follows a file across its rename', async () => {
+		const {waitFor, press} = await start('renames');
+		await waitFor((s) => s.includes('1/6'), 'the list');
+		// Path, then down to "Follow renames" and toggle it.
+		await press(
+			'f',
+			...down(4),
+			'src/new-name.ts',
+			...down(4),
+			' ',
+			keys.enter
+		);
+		const text = await waitFor(
+			(s) => s.includes('1/2 '),
+			'the followed history'
+		);
+		expect(text).toContain('follow -- src/new-name.ts');
+		expect(text).toContain('Add files');
+	});
+
+	it('refuses to follow renames without a path', async () => {
+		const {waitFor, press} = await start('linear');
+		await waitFor((s) => s.includes('1/5'), 'the list');
+		await press('f', ...down(8), ' ', keys.enter);
+		await waitFor(
+			(s) => s.includes('Following renames needs exactly one path.'),
+			'the problem'
+		);
+	});
+
+	it('says when nothing matches, and how to get back', async () => {
+		const {waitFor} = await start('linear', {initialQuery: {author: 'nobody'}});
+		await waitFor(
+			(s) => s.includes('No commits match these filters.'),
+			'the message'
+		);
+	});
+
+	it('reports an invalid regular expression', async () => {
+		const {waitFor} = await start('linear', {initialQuery: {grep: '['}});
+		await waitFor((s) => /Invalid regular expression/i.test(s), 'the error');
+	});
+
+	it('searches the loaded commits with / and moves between matches with n and N', async () => {
+		const {waitFor, press} = await start('linear');
+		await waitFor((s) => s.includes('1/5'), 'the list');
+		await press('/', 'commit', keys.enter);
+		await waitFor((s) => s.includes('3/5'), 'the first match (Empty commit)');
+		await press('n');
+		await waitFor((s) => s.includes('5/5'), 'the next match (Initial commit)');
+		await press('n');
+		await waitFor((s) => s.includes('3/5'), 'wrapping around');
+		await press('N');
+		await waitFor((s) => s.includes('5/5'), 'the previous match');
+		await press('/', 'zzz', keys.enter);
+		await waitFor(
+			(s) => s.includes('Not found in the 5 loaded commits: zzz'),
+			'the notice'
+		);
 	});
 });

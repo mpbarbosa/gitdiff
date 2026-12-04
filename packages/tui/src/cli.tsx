@@ -48,7 +48,7 @@ async function main(): Promise<void> {
 		);
 	}
 
-	const instance = render(<App repo={repo} />, {
+	const instance = render(<App repo={repo} initialQuery={command.query} />, {
 		// Both ends are terminals (checked above). Without this, Ink turns interactive mode off
 		// whenever CI=true is set, and draws nothing until exit.
 		interactive: true,

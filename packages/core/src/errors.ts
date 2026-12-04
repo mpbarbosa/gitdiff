@@ -50,6 +50,11 @@ export class UnknownRevisionError extends GitError {
 	}
 }
 
+/** Filters git cannot use: an invalid regular expression, or options that do not combine. */
+export class InvalidQueryError extends GitError {
+	override name = 'InvalidQueryError';
+}
+
 /** A value passed where a full commit hash was required. */
 export class InvalidHashError extends GitError {
 	override name = 'InvalidHashError';

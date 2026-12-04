@@ -19,7 +19,7 @@ function runWithKey(
 	repo: string,
 	key: string
 ): Promise<{output: string; code: number | null}> {
-	const command = `stty rows 24 cols 80; exec node --import tsx packages/tui/src/cli.tsx '${repo}'`;
+	const command = `stty rows 24 cols 80; exec node --import tsx packages/tui/src/cli.tsx -C '${repo}'`;
 	// CI=true is set on CI runners and in some shells; it must not stop the view from drawing.
 	const child = spawn('script', ['-qfec', command, '/dev/null'], {
 		cwd: root,

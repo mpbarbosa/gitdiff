@@ -73,6 +73,15 @@ Decisions made while building it:
 
 **Done when** each filter matches what the equivalent `git log` command returns on the fixtures.
 
+Decisions made while building it:
+
+- **The repository moved to `-C <dir>`**, as in git. Arguments are now revisions, as in `git log`, so `gitdiff ../repo` from Phase 2 becomes `gitdiff -C ../repo`.
+- `--all` is git's: it includes every ref under `refs/`, so stashes and notes appear too, as in `git log --all`.
+- Filters are regular expressions, as in `git log`. An invalid one is reported as `InvalidQueryError` with git's reason; an unknown revision inside a range (`nope..main`) is named.
+- The filter form edits one path. Several paths can still be given on the command line, and the form keeps them unless the field is changed.
+- `F` clears filters and keeps the chosen ref; the ref picker's HEAD entry goes back to HEAD.
+- `/` searches only the commits already loaded (subject, author, hash prefix, ref names) and says so when nothing matches.
+
 ### Phase 4: Commit graph (L)
 
 - Lane assignment in `core`: give each commit a column and each parent edge a path, computed incrementally so it still works with paginated loading.

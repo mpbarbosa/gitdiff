@@ -6,10 +6,20 @@ A read-only terminal viewer for git history and diffs. See [ROADMAP.md](ROADMAP.
 
 ```bash
 npm install && npm run build
-node packages/tui/dist/cli.js [path]
+node packages/tui/dist/cli.js [-C <dir>] [options] [<revision>...] [-- <path>...]
 ```
 
-The screen shows the commit list on top and the selected commit below: its metadata, message, changed files and diff.
+Revisions, filters and paths work as in `git log`, and list the same commits:
+
+```bash
+gitdiff --author=ana main -- src/
+gitdiff -C ../other-repo --all --since="2 weeks ago" --grep=fix
+gitdiff --follow -- src/new-name.ts
+```
+
+The filters are `--author`, `--since`/`--after`, `--until`/`--before`, `--grep`, `-i`, `-S<string>`, `-G<regex>`, `--follow` and `--all`; `gitdiff --help` lists them. `-C <dir>` picks the repository, as in git.
+
+The screen shows the commit list on top and the selected commit below: its metadata, message, changed files and diff. Inside it, `r` picks what to show (HEAD, all refs, or one branch, tag or remote), `f` edits the filters, and `/` searches the commits already loaded.
 
 | Key                  | In the commit list              | In the detail pane |
 | -------------------- | ------------------------------- | ------------------ |
@@ -21,6 +31,11 @@ The screen shows the commit list on top and the selected commit below: its metad
 | `G` / `End`          | Last commit (loads all history) | Bottom             |
 | `Enter`              | Move into the detail pane       |                    |
 | `Tab`                | Switch pane                     | Switch pane        |
+| `/`                  | Search loaded commits           | Search             |
+| `n` / `N`            | Next or previous match          |                    |
+| `r`                  | Pick a ref, or all refs         | Pick a ref         |
+| `f`                  | Edit filters                    | Edit filters       |
+| `F`                  | Clear filters                   | Clear filters      |
 | `q`                  | Quit                            | Back to the list   |
 | `Esc`                |                                 | Back to the list   |
 | `?`                  | Help                            | Help               |
@@ -39,14 +54,18 @@ import {openRepository, refsByCommit, sanitizeForTerminal} from '@gitdiff/core';
 
 const repo = await openRepository('/path/to/repo');
 const {head, refs} = await repo.listRefs();
-for await (const commit of repo.listCommits({ref: 'main', limit: 100})) {
+for await (const commit of repo.listCommits({
+	revisions: ['main'],
+	author: 'ana',
+	limit: 100
+})) {
 	console.log(sanitizeForTerminal(commit.subject));
 }
 const details = await repo.getCommit(hash); // message and changed files
 const diff = await repo.getDiff(hash); // files, hunks and lines
 ```
 
-Strings come back exactly as git stored them. Pass anything you print through `sanitizeForTerminal`, because commit messages, names, paths and file contents can carry escape sequences. Failures are `GitError` subclasses: `GitNotFoundError`, `GitTooOldError`, `NotARepositoryError`, `EmptyRepositoryError`, `UnknownRevisionError` and `InvalidHashError`.
+Strings come back exactly as git stored them. Pass anything you print through `sanitizeForTerminal`, because commit messages, names, paths and file contents can carry escape sequences. Failures are `GitError` subclasses: `GitNotFoundError`, `GitTooOldError`, `NotARepositoryError`, `EmptyRepositoryError`, `UnknownRevisionError`, `InvalidHashError` and `InvalidQueryError` (an invalid filter, with git's reason).
 
 ## Development
 
