@@ -126,7 +126,7 @@ describe('listCommits', () => {
 	});
 
 	it('starts from a given ref', async () => {
-		const commits = await collect(await open('linear'), {ref: 'v0.2'});
+		const commits = await collect(await open('linear'), {revisions: ['v0.2']});
 		expect(commits.map((c) => c.subject)).toEqual([
 			'Add main entry point',
 			'Initial commit'
@@ -158,7 +158,7 @@ describe('listCommits', () => {
 
 	it('reports an unknown ref', async () => {
 		const error = await collect(await open('linear'), {
-			ref: 'no-such-branch'
+			revisions: ['no-such-branch']
 		}).catch((e) => e);
 		expect(error).toBeInstanceOf(UnknownRevisionError);
 		expect(error.revision).toBe('no-such-branch');
@@ -167,10 +167,10 @@ describe('listCommits', () => {
 	it('treats refs that look like options as refs, never as options', async () => {
 		const repo = await open('hostile');
 		const head = git('hostile', 'rev-parse', 'main');
-		const viaTag = await collect(repo, {ref: '--output=pwned'});
+		const viaTag = await collect(repo, {revisions: ['--output=pwned']});
 		expect(viaTag[0]!.hash).toBe(head);
 		expect(existsSync(join(fixtures.hostile, 'pwned'))).toBe(false);
-		expect((await collect(repo, {ref: '-x'}))[0]!.hash).toBe(head);
+		expect((await collect(repo, {revisions: ['-x']}))[0]!.hash).toBe(head);
 	});
 });
 

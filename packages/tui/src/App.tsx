@@ -1,7 +1,16 @@
-import {EmptyRepositoryError, GitError} from '@gitdiff/core';
+import {
+	EmptyRepositoryError,
+	GitError,
+	hasFilters,
+	type LogQuery
+} from '@gitdiff/core';
 import {Box, useApp, useInput, useWindowSize, type Key} from 'ink';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {HelpScreen, RowView, RowWindow} from './components.js';
+import {FilterForm, RefPicker} from './dialogs.js';
+import {editLine} from './input.js';
+import {describeQuery, withoutFilters, withRevisions} from './query.js';
+import {findMatch} from './search.js';
 import {shortHash} from './format.js';
 import {
 	DEFAULT_PAGES,
@@ -24,9 +33,13 @@ export interface AppProps {
 	pages?: PageSizes;
 	/** Delay before loading the selected commit's details, in ms. */
 	detailDelay?: number;
+	/** What to list at start, from the command line. Default: HEAD, unfiltered. */
+	initialQuery?: LogQuery;
 }
 
 type Focus = 'list' | 'detail';
+/** What has the keyboard besides the two panes. */
+type Mode = 'none' | 'help' | 'refs' | 'filters' | 'search';
 
 /** Smallest terminal the layout works in. */
 const MIN_ROWS = 8;
@@ -63,18 +76,24 @@ export function App({
 	size,
 	now,
 	pages = DEFAULT_PAGES,
-	detailDelay
+	detailDelay,
+	initialQuery = {}
 }: AppProps) {
 	const {exit} = useApp();
 	const windowSize = useWindowSize();
 	const {columns, rows: height} = size ?? windowSize;
 	const clock = now ?? Math.floor(Date.now() / 1000);
 
-	const log = useCommitLog(repo, pages);
+	const [query, setQuery] = useState<LogQuery>(initialQuery);
+	const log = useCommitLog(repo, query, pages);
 	const refs = useRefs(repo);
 	const [selected, setSelected] = useState(0);
 	const [focus, setFocus] = useState<Focus>('list');
-	const [help, setHelp] = useState(false);
+	const [mode, setMode] = useState<Mode>('none');
+	const [searchInput, setSearchInput] = useState('');
+	const [searchTerm, setSearchTerm] = useState('');
+	/** A one-off message in the status bar, cleared by the next key. */
+	const [notice, setNotice] = useState('');
 	const [detailOffset, setDetailOffset] = useState(0);
 	const [wantEnd, setWantEnd] = useState(false);
 	const listOffset = useRef(0);
@@ -122,53 +141,130 @@ export function App({
 
 	const lastDetailOffset = maxOffset(detailContent.length, detailHeight);
 
-	useInput((input, key) => {
-		if (help) {
-			setHelp(false);
-			return;
-		}
-		if (input === '?') {
-			setHelp(true);
-			return;
-		}
-		if (input === 'q' || key.escape) {
-			if (focus === 'detail') setFocus('list');
-			else if (input === 'q') exit();
-			return;
-		}
-		if (key.tab) {
-			setFocus(focus === 'list' ? 'detail' : 'list');
-			return;
-		}
-		if (key.return && focus === 'list' && commit) {
-			setFocus('detail');
-			return;
-		}
+	const refsOf = (hash: string) => refs.byCommit.get(hash) ?? [];
 
-		const move = movement(
-			input,
-			key,
-			Math.max(1, (focus === 'list' ? listHeight : detailHeight) - 1)
-		);
-		if (move === null) return;
-		if (focus === 'list') {
-			const last = Math.max(0, log.count - 1);
-			if (move === 'top') setSelected(0);
-			else if (move === 'bottom') {
-				if (log.done) setSelected(last);
-				else setWantEnd(true);
-			} else setSelected(clamp(selected + move, 0, last));
+	/** Lists a different set of commits, starting again from the top. */
+	const changeQuery = (next: LogQuery) => {
+		setQuery(next);
+		setSelected(0);
+		setFocus('list');
+		setWantEnd(false);
+		setMode('none');
+	};
+
+	const jumpToMatch = (term: string, from: number, direction: 1 | -1) => {
+		const found = findMatch(log.commits, refsOf, term, from, direction);
+		if (found === -1) {
+			setNotice(`Not found in the ${log.count} loaded commits: ${term}`);
 		} else {
-			if (move === 'top') setDetailOffset(0);
-			else if (move === 'bottom') setDetailOffset(lastDetailOffset);
-			else setDetailOffset(clamp(detailOffset + move, 0, lastDetailOffset));
+			setSelected(found);
+			setFocus('list');
 		}
-	});
+	};
+
+	useInput(
+		(input, key) => {
+			setNotice('');
+			if (mode === 'help') {
+				setMode('none');
+				return;
+			}
+			if (mode === 'search') {
+				if (key.escape) return setMode('none');
+				const edited = editLine(searchInput, input, key);
+				if (!edited) return;
+				setSearchInput(edited.value);
+				if (edited.submit) {
+					setMode('none');
+					setSearchTerm(edited.value);
+					if (edited.value) jumpToMatch(edited.value, selected, 1);
+				}
+				return;
+			}
+			if (input === '?') return setMode('help');
+			if (input === 'r') return setMode('refs');
+			if (input === 'f') return setMode('filters');
+			if (input === 'F') {
+				if (hasFilters(query) || query.ignoreCase || query.follow) {
+					changeQuery(withoutFilters(query));
+				}
+				return;
+			}
+			if (input === '/') {
+				setSearchInput('');
+				return setMode('search');
+			}
+			if ((input === 'n' || input === 'N') && focus === 'list') {
+				if (searchTerm)
+					jumpToMatch(searchTerm, selected, input === 'n' ? 1 : -1);
+				else setNotice('No search yet: press / to search');
+				return;
+			}
+			if (input === 'q' || key.escape) {
+				if (focus === 'detail') setFocus('list');
+				else if (input === 'q') exit();
+				return;
+			}
+			if (key.tab) {
+				setFocus(focus === 'list' ? 'detail' : 'list');
+				return;
+			}
+			if (key.return && focus === 'list' && commit) {
+				setFocus('detail');
+				return;
+			}
+
+			const move = movement(
+				input,
+				key,
+				Math.max(1, (focus === 'list' ? listHeight : detailHeight) - 1)
+			);
+			if (move === null) return;
+			if (focus === 'list') {
+				const last = Math.max(0, log.count - 1);
+				if (move === 'top') setSelected(0);
+				else if (move === 'bottom') {
+					if (log.done) setSelected(last);
+					else setWantEnd(true);
+				} else setSelected(clamp(selected + move, 0, last));
+			} else {
+				if (move === 'top') setDetailOffset(0);
+				else if (move === 'bottom') setDetailOffset(lastDetailOffset);
+				else setDetailOffset(clamp(detailOffset + move, 0, lastDetailOffset));
+			}
+		},
+		// The dialogs read the keyboard themselves while they are open.
+		{isActive: mode !== 'refs' && mode !== 'filters'}
+	);
 
 	if (height < MIN_ROWS || columns < MIN_COLUMNS) {
 		return <RowView row={[{text: 'Terminal too small'}]} width={columns} />;
 	}
-	if (help) return <HelpScreen width={columns} height={height} />;
+	if (mode === 'help') return <HelpScreen width={columns} height={height} />;
+	if (mode === 'refs') {
+		return (
+			<RefPicker
+				refs={refs.refs}
+				head={refs.head}
+				loading={!refs.loaded}
+				width={columns}
+				height={height}
+				onCancel={() => setMode('none')}
+				onSelect={(choice) => changeQuery(withRevisions(query, choice))}
+			/>
+		);
+	}
+	if (mode === 'filters') {
+		return (
+			<FilterForm
+				query={query}
+				width={columns}
+				height={height}
+				onCancel={() => setMode('none')}
+				onApply={changeQuery}
+			/>
+		);
+	}
 
 	// The commit list.
 	listOffset.current = follow(
@@ -180,7 +276,19 @@ export function App({
 	if (log.count === 0) {
 		listRows = log.error
 			? message(describeError(log.error), 'red')
-			: message(log.done ? 'No commits.' : 'Loading commits…', 'gray');
+			: log.done
+				? hasFilters(query)
+					? [
+							[{text: 'No commits match these filters.'}],
+							[
+								{
+									text: 'Press f to change them, or F to clear them.',
+									dimColor: true
+								}
+							]
+						]
+					: message('No commits.', 'gray')
+				: message('Loading commits…', 'gray');
 	} else {
 		listRows = [];
 		for (
@@ -231,17 +339,28 @@ export function App({
 			? '  (history incomplete)'
 			: '';
 	const hints = listFocused
-		? 'j/k move  Enter open  Tab switch  ? help  q quit'
+		? '/ search  r refs  f filter  Enter open  ? help  q quit'
 		: 'j/k scroll  Space page  q back  ? help';
 	const detailPosition =
 		!listFocused && detailContent.length > detailHeight
 			? `  line ${detailOffset + 1}/${detailContent.length}`
 			: '';
-	const status: Row = [
-		{text: hints, dimColor: true},
-		{text: '  '},
-		{text: `${position}${detailPosition}${loading}`, color: 'cyan'}
-	];
+	const status: Row =
+		mode === 'search'
+			? [
+					{text: '/', color: 'cyan'},
+					{text: searchInput},
+					{text: '▏', color: 'cyan'}
+				]
+			: notice
+				? [{text: notice, color: 'yellow'}]
+				: [
+						{text: describeQuery(query), color: 'yellow'},
+						{text: '  '},
+						{text: `${position}${detailPosition}${loading}`, color: 'cyan'},
+						{text: '  '},
+						{text: hints, dimColor: true}
+					];
 
 	return (
 		<Box flexDirection="column" width={columns} height={height}>

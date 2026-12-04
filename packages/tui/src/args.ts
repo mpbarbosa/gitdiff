@@ -1,35 +1,121 @@
-// Command-line parsing for `gitdiff [path]`.
+// Command-line parsing. Mirrors `git log`: revisions as arguments, the same filter options, and
+// paths after `--`. The repository is chosen with -C, as in git.
 
-export const USAGE = `Usage: gitdiff [options] [path]
+import type {LogQuery} from '@gitdiff/core';
 
-Browse the history of the git repository at path (default: the current directory)
-and read any commit's diff, in a full-screen terminal view.
+export const USAGE = `Usage: gitdiff [-C <dir>] [options] [<revision>...] [-- <path>...]
+
+Browse a git repository's history and read any commit's diff, in a full-screen
+terminal view. Revisions, filters and paths work as in git log:
+
+  gitdiff --author=ana main -- src/
 
 Options:
-  -h, --help     Show this help
-  -v, --version  Show the version
+  -C <dir>                 Repository to open (default: the current directory)
+  --all                    All refs instead of HEAD
+  --author=<pattern>       Commits whose author matches the pattern
+  --since=<date>           Commits after a date (also --after)
+  --until=<date>           Commits before a date (also --before)
+  --grep=<pattern>         Commits whose message matches the pattern
+  -i, --regexp-ignore-case Ignore case in --author and --grep
+  -S<string>               Commits that change how often the string occurs
+  -G<regex>                Commits whose changed lines match the regex
+  --follow                 Follow a single path across renames
+  -h, --help               Show this help
+  -v, --version            Show the version
 
 Press ? inside gitdiff for the keys.`;
 
 export type Command =
 	| {kind: 'help'}
 	| {kind: 'version'}
-	| {kind: 'view'; path: string}
+	| {kind: 'view'; path: string; query: LogQuery}
 	| {kind: 'error'; message: string};
 
+type StringField =
+	'author' | 'since' | 'until' | 'grep' | 'pickaxe' | 'pickaxeRegex';
+
+/** Long options that take a value, as `--name=value` or `--name value`. */
+const LONG: Record<string, StringField> = {
+	'--author': 'author',
+	'--since': 'since',
+	'--after': 'since',
+	'--until': 'until',
+	'--before': 'until',
+	'--grep': 'grep'
+};
+
+/** Short options that take a value, as `-Xvalue` or `-X value`. */
+const SHORT: Record<string, StringField | 'path'> = {
+	'-S': 'pickaxe',
+	'-G': 'pickaxeRegex',
+	'-C': 'path'
+};
+
 export function parseArgs(argv: readonly string[]): Command {
-	let path: string | null = null;
-	let optionsDone = false;
-	for (const arg of argv) {
-		if (!optionsDone && arg === '--') optionsDone = true;
-		else if (!optionsDone && (arg === '-h' || arg === '--help'))
-			return {kind: 'help'};
-		else if (!optionsDone && (arg === '-v' || arg === '--version'))
-			return {kind: 'version'};
-		else if (!optionsDone && arg.startsWith('-') && arg !== '-') {
+	let path = '.';
+	const query: {-readonly [K in keyof LogQuery]: LogQuery[K]} = {};
+	const revisions: string[] = [];
+	let paths: string[] | null = null;
+	let revisionsOnly = false;
+
+	for (let i = 0; i < argv.length; i++) {
+		const arg = argv[i]!;
+		if (paths) {
+			paths.push(arg);
+			continue;
+		}
+		if (arg === '--') {
+			paths = [];
+			continue;
+		}
+		if (revisionsOnly || !arg.startsWith('-') || arg === '-') {
+			revisions.push(arg);
+			continue;
+		}
+		if (arg === '--end-of-options') {
+			revisionsOnly = true;
+			continue;
+		}
+		if (arg === '-h' || arg === '--help') return {kind: 'help'};
+		if (arg === '-v' || arg === '--version') return {kind: 'version'};
+		if (arg === '-i' || arg === '--regexp-ignore-case') {
+			query.ignoreCase = true;
+			continue;
+		}
+		if (arg === '--follow') {
+			query.follow = true;
+			continue;
+		}
+		if (arg === '--all') {
+			query.all = true;
+			continue;
+		}
+
+		const equals = arg.indexOf('=');
+		const name = equals === -1 ? arg : arg.slice(0, equals);
+		const short = arg.slice(0, 2);
+		let field: StringField | 'path' | undefined;
+		let value: string | undefined;
+		if (arg.startsWith('--') && name in LONG) {
+			field = LONG[name];
+			value = equals === -1 ? argv[++i] : arg.slice(equals + 1);
+		} else if (!arg.startsWith('--') && short in SHORT) {
+			field = SHORT[short];
+			value = arg.length > 2 ? arg.slice(2) : argv[++i];
+		} else {
 			return {kind: 'error', message: `Unknown option: ${arg}`};
-		} else if (path === null) path = arg;
-		else return {kind: 'error', message: `Unexpected argument: ${arg}`};
+		}
+		if (value === undefined)
+			return {kind: 'error', message: `${name} needs a value`};
+		if (field === 'path') path = value;
+		else query[field!] = value;
 	}
-	return {kind: 'view', path: path ?? '.'};
+
+	if (revisions.length) query.revisions = revisions;
+	if (paths?.length) query.paths = paths;
+	if (query.follow && paths?.length !== 1) {
+		return {kind: 'error', message: '--follow needs exactly one path after --'};
+	}
+	return {kind: 'view', path, query};
 }

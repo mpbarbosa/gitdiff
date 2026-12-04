@@ -2,11 +2,12 @@ import type {
 	Commit,
 	CommitDetails,
 	FileDiff,
+	LogQuery,
 	RefList,
 	Repository
 } from '@gitdiff/core';
 import {refsByCommit, type Ref} from '@gitdiff/core';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 /** The parts of a Repository the UI uses, so tests can substitute their own. */
 export type RepositoryApi = Pick<
@@ -35,82 +36,108 @@ export interface PageSizes {
 
 export const DEFAULT_PAGES: PageSizes = {first: 200, next: 2000};
 
+interface LogSession {
+	iterator: AsyncGenerator<Commit>;
+	commits: Commit[];
+	busy: boolean;
+	finished: boolean;
+	error: unknown;
+}
+
 /**
- * Pulls commits from one long-lived `git log`, a page at a time. Between pages git waits on a full
- * pipe, so an unread history costs nothing. Unmounting stops git.
+ * Pulls the commits a query selects from one long-lived `git log`, a page at a time. Between pages
+ * git waits on a full pipe, so an unread history costs nothing. A different query starts a new
+ * `git log` and stops the old one; so does unmounting.
  */
 export function useCommitLog(
 	repo: RepositoryApi,
+	query: LogQuery = {},
 	pages: PageSizes = DEFAULT_PAGES
 ): CommitLog {
-	const commits = useRef<Commit[]>([]);
-	const iterator = useRef<AsyncGenerator<Commit> | null>(null);
-	const busy = useRef(false);
-	const finished = useRef(false);
-	const [state, setState] = useState({
-		count: 0,
-		done: false,
-		loading: true,
-		error: null as unknown
-	});
+	const key = JSON.stringify(query);
+	// Each query gets its own session, so a page still loading for an old query cannot land in
+	// the new list. `key` stands in for `query`, whose identity changes on every render.
+	const session = useMemo<LogSession>(
+		() => ({
+			iterator: repo.listCommits(query),
+			commits: [],
+			busy: false,
+			finished: false,
+			error: null
+		}),
+		[repo, key]
+	);
+	const [, setVersion] = useState(0);
+	const pageSizes = useRef(pages);
+	pageSizes.current = pages;
 
 	const loadMore = useCallback(() => {
-		if (busy.current || finished.current) return;
-		busy.current = true;
-		setState((s) => (s.loading ? s : {...s, loading: true}));
+		if (session.busy || session.finished) return;
+		session.busy = true;
+		setVersion((v) => v + 1);
 		void (async () => {
-			iterator.current ??= repo.listCommits();
-			const size = commits.current.length === 0 ? pages.first : pages.next;
-			let error: unknown = null;
+			const {first, next} = pageSizes.current;
+			const size = session.commits.length === 0 ? first : next;
 			try {
 				for (let i = 0; i < size; i++) {
-					const next = await iterator.current.next();
-					if (next.done) {
-						finished.current = true;
+					const result = await session.iterator.next();
+					if (result.done) {
+						session.finished = true;
 						break;
 					}
-					commits.current.push(next.value);
+					session.commits.push(result.value);
 				}
 			} catch (e) {
-				error = e;
-				finished.current = true;
+				session.error = e;
+				session.finished = true;
 			}
-			busy.current = false;
-			setState({
-				count: commits.current.length,
-				done: finished.current,
-				loading: false,
-				error
-			});
+			session.busy = false;
+			setVersion((v) => v + 1);
 		})();
-	}, [repo, pages.first, pages.next]);
+	}, [session]);
 
 	useEffect(() => {
 		loadMore();
 		return () => {
-			void iterator.current?.return(undefined);
+			void session.iterator.return(undefined);
 		};
-	}, [loadMore]);
+	}, [session, loadMore]);
 
-	return {commits: commits.current, ...state, loadMore};
+	return {
+		commits: session.commits,
+		count: session.commits.length,
+		done: session.finished,
+		// Before the first page starts, the list is loading, not empty.
+		loading:
+			session.busy || (session.commits.length === 0 && !session.finished),
+		error: session.error,
+		loadMore
+	};
 }
 
 export interface RefState {
+	refs: Ref[];
 	byCommit: Map<string, Ref[]>;
 	head: RefList['head'] | null;
+	/** listRefs has answered, or failed. */
+	loaded: boolean;
 }
 
 export function useRefs(repo: RepositoryApi): RefState {
 	const [state, setState] = useState<RefState>({
+		refs: [],
 		byCommit: new Map(),
-		head: null
+		head: null,
+		loaded: false
 	});
 	useEffect(() => {
 		let live = true;
 		repo.listRefs().then(
-			({head, refs}) => live && setState({byCommit: refsByCommit(refs), head}),
+			({head, refs}) =>
+				live &&
+				setState({refs, byCommit: refsByCommit(refs), head, loaded: true}),
 			// Without refs the log still works; badges are simply missing.
-			() => undefined
+			() => live && setState((state) => ({...state, loaded: true}))
 		);
 		return () => {
 			live = false;

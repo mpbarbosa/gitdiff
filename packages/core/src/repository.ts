@@ -13,12 +13,14 @@ import {parseFileChanges, parseUnifiedDiff} from './diff.js';
 import {
 	EmptyRepositoryError,
 	GitCommandError,
+	InvalidQueryError,
 	GitError,
 	InvalidHashError,
 	NotARepositoryError,
 	UnknownRevisionError
 } from './errors.js';
 import {decode, ensureGitVersion, Git} from './git.js';
+import {logArgs, type LogQuery} from './log.js';
 import {parseRefs, REF_FORMAT} from './refs.js';
 import type {Commit, CommitDetails, FileDiff, Head, RefList} from './types.js';
 
@@ -27,9 +29,7 @@ export interface OpenOptions {
 	git?: string;
 }
 
-export interface ListCommitsOptions {
-	/** Branch, tag, hash or other revision to start from. Default "HEAD". */
-	ref?: string;
+export interface ListCommitsOptions extends LogQuery {
 	/** Commits to skip from the start. */
 	skip?: number;
 	/** Most commits to return. Unlimited by default. */
@@ -116,23 +116,30 @@ export class Repository {
 	}
 
 	/**
-	 * Streams commits reachable from `ref`, newest first, as git produces them. Stop early with
-	 * `break`; git is stopped too. Fails with EmptyRepositoryError or UnknownRevisionError.
+	 * Streams the commits a query selects, newest first, as git produces them: the same commits as
+	 * `git log` with the same revisions and filters. Stop early with `break`; git is stopped too.
+	 * Fails with EmptyRepositoryError, UnknownRevisionError or InvalidQueryError.
 	 */
 	async *listCommits(options: ListCommitsOptions = {}): AsyncGenerator<Commit> {
-		const {ref = 'HEAD', skip, limit} = options;
+		const {skip, limit} = options;
 		assertCount('skip', skip);
 		assertCount('limit', limit);
+		const {options: filters, revisions, paths} = logArgs(options);
 		if (limit === 0) return;
 		const args = [
 			'log',
 			'--no-color',
+			// -S and -G read diffs; never let a textconv driver run a program to produce them.
+			'--no-textconv',
+			'--no-ext-diff',
 			LIST_FORMAT,
 			...(skip ? [`--skip=${skip}`] : []),
 			...(limit !== undefined ? [`--max-count=${limit}`] : []),
+			...filters,
 			'--end-of-options',
-			ref,
-			'--'
+			...revisions,
+			'--',
+			...paths
 		];
 		const parser = new CommitStreamParser();
 		try {
@@ -143,7 +150,7 @@ export class Repository {
 				}
 			}
 		} catch (error) {
-			throw await this.explain(error, ref);
+			throw await this.explain(error, revisions);
 		}
 		parser.end();
 	}
@@ -181,7 +188,7 @@ export class Repository {
 				'--'
 			]);
 		} catch (error) {
-			throw await this.explain(error, hash);
+			throw await this.explain(error, [hash]);
 		}
 		const details = parseCommitDetails(output);
 		this.parents.set(hash, details.parents);
@@ -248,7 +255,7 @@ export class Repository {
 				'--'
 			]);
 		} catch (error) {
-			throw await this.explain(error, hash);
+			throw await this.explain(error, [hash]);
 		}
 		const text = decode(output).trim();
 		const parents = text ? text.split(' ') : [];
@@ -256,23 +263,31 @@ export class Repository {
 		return parents;
 	}
 
-	/** Turns a failed git command about `revision` into the most specific error that fits. */
-	private async explain(error: unknown, revision: string): Promise<unknown> {
+	/** Turns a failed git command about `revisions` into the most specific error that fits. */
+	private async explain(
+		error: unknown,
+		revisions: readonly string[]
+	): Promise<unknown> {
 		if (!(error instanceof GitCommandError)) return error;
-		const verify = await this.git.tryRun([
-			'rev-parse',
-			'--verify',
-			'--quiet',
-			'--end-of-options',
-			`${revision}^{commit}`
-		]);
-		if (verify.exitCode === 0) return error;
-		const anyRef = await this.git.run([
-			'for-each-ref',
-			'--count=1',
-			'--format=x'
-		]);
-		if (anyRef.length === 0) return new EmptyRepositoryError(this.path);
-		return new UnknownRevisionError(revision);
+		for (const revision of revisions) {
+			// A full hash always "parses", so check that it names a commit. Anything else goes
+			// through --revs-only, which also understands ranges such as a..b and ^a.
+			const check = FULL_HASH.test(revision)
+				? ['--verify', '--quiet', '--end-of-options', `${revision}^{commit}`]
+				: ['--revs-only', '--end-of-options', revision, '--'];
+			const result = await this.git.tryRun(['rev-parse', ...check]);
+			if (result.exitCode === 0) continue;
+			const anyRef = await this.git.run([
+				'for-each-ref',
+				'--count=1',
+				'--format=x'
+			]);
+			if (anyRef.length === 0) return new EmptyRepositoryError(this.path);
+			return new UnknownRevisionError(revision);
+		}
+		// "fatal: command line, '[': Invalid regular expression" from --grep, --author or -G.
+		const regex = /^fatal: command line, '(.*)': (.*)$/m.exec(error.stderr);
+		if (regex) return new InvalidQueryError(`${regex[2]}: ${regex[1]}`);
+		return error;
 	}
 }
