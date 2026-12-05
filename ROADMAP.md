@@ -114,6 +114,20 @@ Decisions made while building it:
 
 **Done when** the diffs agree with `git diff` output on the fixtures, including renames and binaries.
 
+Decisions made while building it:
+
+- **Checked against git line by line.** A test diffs every commit of every fixture, with and without `-w`, and three comparisons (`A..B` both ways, `A...B`), and compares the hunks, statuses and paths, line counts, and binary sizes with what `git show` and `git diff` print with no user config. A new `diffs` fixture holds an edited word, a re-indented block, a whitespace-only change, a copy, a binary that grew, a 600-line rewrite, a renamed and edited file, and a side branch.
+- **`-C` is always on.** git finds copies only among files changed in the same commit, which is cheap. `--find-copies-harder` (every file in the tree) is not used: it is slow on large trees.
+- **Ignoring whitespace is `-w`** (`--ignore-all-space`), as in git: a file whose only changes are whitespace drops out of the diff, as it does in `git diff -w`.
+- **Binary sizes** come from the blob ids in the patch's `index` line (`--full-index`) and `git cat-file -s`, the same numbers as `git diff --stat`.
+- **Comparing** resolves both sides to commits (`rev-parse --verify --end-of-options`), so a revision is never read as an option. `A...B` diffs from `git merge-base A B`; unrelated histories have none, which is a `NoMergeBaseError`. `m` follows the selection, so the second commit is whichever one is selected; `--compare` fixes both sides and lists the range.
+- **Word changes** pair a run of deleted lines with the run of added lines straight after it, in order, as far as the shorter run goes. Words are compared with a longest common subsequence of tokens (words, whitespace runs, single punctuation). Lines over 1000 tokens, or more than 60% different, get no word marks: past that the marks are noise.
+- **Colour**: on terminals with 256 colours or more, changed lines get a dark green or red background, changed words a brighter one, and syntax uses One Dark colours from highlight.js's token classes. With 16 colours, lines are green or red and changed words are inverted, with no syntax colours. Phase 7 adds `NO_COLOR` and themes.
+- **Highlighting** runs over each side of a hunk as one text, so a comment or string that spans lines is coloured on all of them. A hunk starting inside a comment can still be misread: the lines before it are not there.
+- **Side by side** needs 160 columns, so each side gets about 80. Below that, `s` says why it stays unified.
+- **Large diffs**: a file with more than 400 changed lines is collapsed, and `e` expands every file. Highlighting and word marks are only computed for the files drawn.
+- **The external pager is left out.** gitdiff is a pager itself, and a pager over a live Ink screen means giving the terminal back and redrawing afterwards. It stays optional for later.
+
 ### Phase 6: Performance at scale (M)
 
 - Benchmark on a very large repo (the Linux kernel, about 1.3M commits).

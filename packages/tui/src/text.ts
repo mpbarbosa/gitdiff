@@ -19,6 +19,8 @@ export interface Segment extends Style {
 	text: string;
 	/** Exact width in cells: the text is truncated or padded to fit. Default: as wide as it is. */
 	width?: number;
+	/** Spaces in this segment's style to the end of the row; its text is ignored. */
+	fill?: true;
 }
 
 export type Row = Segment[];
@@ -46,6 +48,52 @@ export function truncate(text: string, width: number): string {
 	}
 	// A wide character that did not fit leaves a gap; fill it so the column stays exact.
 	return out + ' '.repeat(width - 1 - used) + '…';
+}
+
+/** The first `width` cells of `text`, cut between characters, padded if a wide one did not fit. */
+function cut(text: string, width: number): string {
+	let out = '';
+	let used = 0;
+	for (const {segment} of graphemes.segment(text)) {
+		const w = stringWidth(segment);
+		if (used + w > width) break;
+		out += segment;
+		used += w;
+	}
+	return out + ' '.repeat(width - used);
+}
+
+/**
+ * Sanitizes `segments` and fits them into exactly `width` cells: cut with a "…" when too long,
+ * padded with `fill` when too short. For a column made of several styled pieces, such as one
+ * side of a side-by-side diff.
+ */
+export function fitSegments(
+	segments: readonly Segment[],
+	width: number,
+	fill: Style = {}
+): Segment[] {
+	const clean = segments.map((s) => ({
+		...s,
+		text: sanitizeForTerminal(s.text)
+	}));
+	const total = clean.reduce((sum, s) => sum + stringWidth(s.text), 0);
+	const out: Segment[] = [];
+	if (total <= width) {
+		out.push(...clean);
+		if (total < width) out.push({...fill, text: ' '.repeat(width - total)});
+		return out;
+	}
+	let used = 0;
+	for (const segment of clean) {
+		const room = width - 1 - used;
+		if (room <= 0) break;
+		const text = cut(segment.text, room);
+		out.push({...segment, text});
+		used += stringWidth(text);
+	}
+	out.push({...(clean.at(-1) ?? fill), text: '…'});
+	return out;
 }
 
 /** Truncates or pads `text` to exactly `width` cells. */
@@ -83,9 +131,14 @@ export function layoutRow(
 ): LaidOutSegment[] {
 	const out: LaidOutSegment[] = [];
 	let used = 0;
-	for (const {text: raw, width: fixed, ...style} of row) {
+	for (const {text: raw, width: fixed, fill: stretch, ...style} of row) {
 		const room = width - used;
 		if (room <= 0) break;
+		if (stretch) {
+			append(out, {...style, text: ' '.repeat(room)});
+			used = width;
+			break;
+		}
 		const text = sanitizeForTerminal(raw);
 		const fitted =
 			fixed === undefined

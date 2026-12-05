@@ -115,6 +115,8 @@ describe('parseUnifiedDiff', () => {
 				oldPath: 'logo.png',
 				newPath: null,
 				oldMode: '100644',
+				oldBlob: 'e720f81',
+				newBlob: '0000000',
 				binary: true,
 				hunks: []
 			},

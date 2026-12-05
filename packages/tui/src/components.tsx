@@ -68,6 +68,14 @@ const HELP: [keys: string, action: string][] = [
 	['p', 'First parents only, or every parent again'],
 	['o', 'Switch between topological and date order'],
 	['R', 'Hide or show remote branches'],
+	['w', 'Ignore or show whitespace changes in diffs'],
+	['s', 'Side-by-side diffs (160 columns or wider) or unified'],
+	['e', 'Expand or collapse large diffs'],
+	[
+		'm',
+		'Compare the selected commit with the next one you select; m again to stop'
+	],
+	['.', 'While comparing: from the merge base (A...B) or directly (A..B)'],
 	['Tab', 'Switch between the commit list and the detail pane'],
 	['q / Esc', 'Back to the commit list; q quits from the list'],
 	['Ctrl+C', 'Quit'],

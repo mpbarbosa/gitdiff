@@ -4,10 +4,12 @@ import {
 	hasFilters,
 	type LogQuery
 } from '@gitdiff/core';
+import chalk from 'chalk';
 import {Box, useApp, useInput, useWindowSize, type Key} from 'ink';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {HelpScreen, RowView, RowWindow} from './components.js';
 import {FilterForm, RefPicker} from './dialogs.js';
+import {SPLIT_MIN_WIDTH, type ColorMode, type DiffView} from './diffview.js';
 import {graphSegments, usedColumns, type Charset} from './graph.js';
 import {editLine} from './input.js';
 import {describeQuery, withoutFilters, withRevisions} from './query.js';
@@ -17,11 +19,12 @@ import {
 	DEFAULT_PAGES,
 	useCommitDetails,
 	useCommitLog,
+	useComparison,
 	useRefs,
 	type PageSizes,
 	type RepositoryApi
 } from './hooks.js';
-import {commitRow, detailRows} from './rows.js';
+import {commitRow, comparisonRows, detailRows} from './rows.js';
 import {clamp, follow, maxOffset} from './scroll.js';
 import type {Row} from './text.js';
 
@@ -38,6 +41,18 @@ export interface AppProps {
 	initialQuery?: LogQuery;
 	/** Characters for the graph. Default: box drawing. */
 	charset?: Charset;
+	/** How diffs are coloured. Default: from the colours the terminal supports. */
+	colors?: ColorMode;
+	/** Compare two revisions from the start, as `--compare A..B` asks. */
+	initialCompare?: Compare;
+}
+
+/** Two revisions compared in the detail pane. A null `to` follows the selected commit. */
+export interface Compare {
+	from: string;
+	to: string | null;
+	/** From the merge base, as in `A...B`. */
+	mergeBase: boolean;
 }
 
 type Focus = 'list' | 'detail';
@@ -85,7 +100,9 @@ export function App({
 	pages = DEFAULT_PAGES,
 	detailDelay,
 	initialQuery = {},
-	charset = 'unicode'
+	charset = 'unicode',
+	colors = chalk.level >= 2 ? 'full' : 'basic',
+	initialCompare
 }: AppProps) {
 	const {exit} = useApp();
 	const windowSize = useWindowSize();
@@ -107,6 +124,12 @@ export function App({
 	/** A one-off message in the status bar, cleared by the next key. */
 	const [notice, setNotice] = useState('');
 	const [detailOffset, setDetailOffset] = useState(0);
+	const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+	const [preferSplit, setPreferSplit] = useState(true);
+	const [expanded, setExpanded] = useState(false);
+	const [compare, setCompare] = useState<Compare | null>(
+		initialCompare ?? null
+	);
 	const [wantEnd, setWantEnd] = useState(false);
 	const listOffset = useRef(0);
 
@@ -119,9 +142,47 @@ export function App({
 	const detailHeight = Math.max(1, height - 2 - listHeight);
 
 	const commit = log.commits[selected] ?? null;
-	const detail = useCommitDetails(repo, commit?.hash ?? null, detailDelay);
+	const diffOptions = {ignoreWhitespace};
+	const compareTo = compare ? (compare.to ?? commit?.hash ?? null) : null;
+	const detail = useCommitDetails(
+		repo,
+		compare ? null : (commit?.hash ?? null),
+		detailDelay,
+		diffOptions
+	);
+	const comparison = useComparison(
+		repo,
+		compare?.from ?? '',
+		compareTo,
+		detailDelay,
+		{
+			...diffOptions,
+			mergeBase: compare?.mergeBase ?? false
+		}
+	);
+	const split = preferSplit && columns >= SPLIT_MIN_WIDTH;
+	const view: DiffView = useMemo(
+		() => ({width: columns, split, colors, expanded}),
+		[columns, split, colors, expanded]
+	);
+	const commitByHash = (hash: string) =>
+		log.commits.find((c) => c.hash === hash) ?? null;
 
 	const detailContent = useMemo((): Row[] => {
+		if (compare) {
+			if (!compareTo) return [];
+			if (comparison.status === 'loading') return message('Comparing…');
+			if (comparison.status === 'error')
+				return message(describeError(comparison.error), 'red');
+			const {base, target} = comparison.comparison;
+			return comparisonRows(
+				comparison.comparison,
+				commitByHash(base),
+				commitByHash(target),
+				compare.mergeBase,
+				view
+			);
+		}
 		if (!commit) return [];
 		if (detail.status === 'loading') return message('Loading…');
 		if (detail.status === 'error')
@@ -131,9 +192,21 @@ export function App({
 			detail.diff,
 			refs.byCommit.get(commit.hash) ?? [],
 			refs.head,
-			clock
+			clock,
+			view
 		);
-	}, [commit, detail, refs, clock]);
+		// commitByHash reads log.commits, which grows in place; log.count stands for it.
+	}, [
+		commit,
+		detail,
+		refs,
+		clock,
+		view,
+		compare,
+		compareTo,
+		comparison,
+		log.count
+	]);
 
 	// Load ahead of the selection, and everything when the user asked for the last commit.
 	useEffect(() => {
@@ -221,6 +294,49 @@ export function App({
 					order === 'date'
 						? 'Date order: commits by commit date'
 						: 'Topological order: each branch kept together'
+				);
+			}
+			if (input === 'w') {
+				setIgnoreWhitespace(!ignoreWhitespace);
+				return setNotice(
+					ignoreWhitespace
+						? 'Showing whitespace changes'
+						: 'Ignoring whitespace changes'
+				);
+			}
+			if (input === 's') {
+				setPreferSplit(!preferSplit);
+				if (!preferSplit && columns < SPLIT_MIN_WIDTH) {
+					return setNotice(
+						`Side by side needs ${SPLIT_MIN_WIDTH} columns; showing unified`
+					);
+				}
+				return setNotice(preferSplit ? 'Unified diff' : 'Side by side');
+			}
+			if (input === 'e') {
+				setExpanded(!expanded);
+				return setNotice(
+					expanded ? 'Collapsing large diffs' : 'Expanding large diffs'
+				);
+			}
+			if (input === 'm') {
+				setDetailOffset(0);
+				if (compare) {
+					setCompare(null);
+					return setNotice('Back to single commits');
+				}
+				if (!commit) return;
+				setCompare({from: commit.hash, to: null, mergeBase: false});
+				return setNotice(
+					`Comparing from ${shortHash(commit.hash)}: select another commit`
+				);
+			}
+			if (input === '.' && compare) {
+				setCompare({...compare, mergeBase: !compare.mergeBase});
+				return setNotice(
+					compare.mergeBase
+						? 'Comparing directly (A..B)'
+						: 'Comparing from the merge base (A...B)'
 				);
 			}
 			if (input === 'R') {
@@ -397,6 +513,17 @@ export function App({
 		!listFocused && detailContent.length > detailHeight
 			? `  line ${detailOffset + 1}/${detailContent.length}`
 			: '';
+	const revision = (r: string) =>
+		/^[0-9a-f]{40,64}$/.test(r) ? shortHash(r) : r;
+	const diffState = [
+		compare &&
+			`comparing ${revision(compare.from)}${compare.mergeBase ? '...' : '..'}${
+				compareTo ? revision(compareTo) : '?'
+			}`,
+		ignoreWhitespace && 'ignoring whitespace'
+	]
+		.filter(Boolean)
+		.join(', ');
 	const status: Row =
 		mode === 'search'
 			? [
@@ -408,6 +535,9 @@ export function App({
 				? [{text: notice, color: 'yellow'}]
 				: [
 						{text: describeQuery(query), color: 'yellow'},
+						...(diffState
+							? [{text: `  ${diffState}`, color: 'magenta' as const}]
+							: []),
 						{text: '  '},
 						{text: `${position}${detailPosition}${loading}`, color: 'cyan'},
 						{text: '  '},

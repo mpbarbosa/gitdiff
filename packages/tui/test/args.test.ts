@@ -104,4 +104,28 @@ describe('parseArgs', () => {
 		});
 		expect(parseArgs(['-C'])).toMatchObject({kind: 'error'});
 	});
+
+	it('compares two revisions, listing the commits between them', () => {
+		expect(parseArgs(['--compare', 'main..topic', '--', 'src/'])).toEqual({
+			kind: 'view',
+			path: '.',
+			query: {revisions: ['main..topic'], paths: ['src/']},
+			compare: {from: 'main', to: 'topic', mergeBase: false}
+		});
+		expect(parseArgs(['--compare=v1...'])).toMatchObject({
+			query: {revisions: ['v1...']},
+			compare: {from: 'v1', to: 'HEAD', mergeBase: true}
+		});
+	});
+
+	it('wants a range for --compare, and no other revisions', () => {
+		expect(parseArgs(['--compare=main'])).toEqual({
+			kind: 'error',
+			message: '--compare needs A..B or A...B'
+		});
+		expect(parseArgs(['--compare=a..b', 'c'])).toEqual({
+			kind: 'error',
+			message: '--compare cannot be combined with other revisions'
+		});
+	});
 });

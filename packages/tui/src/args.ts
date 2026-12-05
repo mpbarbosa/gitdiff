@@ -25,6 +25,8 @@ Options:
   --topo-order             Keep each branch's commits together (the default)
   --date-order             Order commits by commit date
   --ascii                  Draw the graph with ASCII instead of box drawing
+  --compare=<A..B>         Compare two revisions; A...B compares from their
+                           merge base. The list shows the commits in between
   -h, --help               Show this help
   -v, --version            Show the version
 
@@ -33,11 +35,23 @@ Press ? inside gitdiff for the keys.`;
 export type Command =
 	| {kind: 'help'}
 	| {kind: 'version'}
-	| {kind: 'view'; path: string; query: LogQuery; ascii?: boolean}
+	| {
+			kind: 'view';
+			path: string;
+			query: LogQuery;
+			ascii?: boolean;
+			compare?: {from: string; to: string; mergeBase: boolean};
+	  }
 	| {kind: 'error'; message: string};
 
 type StringField =
-	'author' | 'since' | 'until' | 'grep' | 'pickaxe' | 'pickaxeRegex';
+	| 'author'
+	| 'since'
+	| 'until'
+	| 'grep'
+	| 'pickaxe'
+	| 'pickaxeRegex'
+	| 'compare';
 
 /** Long options that take a value, as `--name=value` or `--name value`. */
 const LONG: Record<string, StringField> = {
@@ -46,7 +60,8 @@ const LONG: Record<string, StringField> = {
 	'--after': 'since',
 	'--until': 'until',
 	'--before': 'until',
-	'--grep': 'grep'
+	'--grep': 'grep',
+	'--compare': 'compare'
 };
 
 /** Short options that take a value, as `-Xvalue` or `-X value`. */
@@ -59,6 +74,7 @@ const SHORT: Record<string, StringField | 'path'> = {
 export function parseArgs(argv: readonly string[]): Command {
 	let path = '.';
 	const query: {-readonly [K in keyof LogQuery]: LogQuery[K]} = {};
+	let range: string | undefined;
 	const revisions: string[] = [];
 	let paths: string[] | null = null;
 	let revisionsOnly = false;
@@ -126,7 +142,29 @@ export function parseArgs(argv: readonly string[]): Command {
 		if (value === undefined)
 			return {kind: 'error', message: `${name} needs a value`};
 		if (field === 'path') path = value;
+		else if (field === 'compare') range = value;
 		else query[field!] = value;
+	}
+
+	let compare: {from: string; to: string; mergeBase: boolean} | undefined;
+	if (range !== undefined) {
+		const match = /^(.*?)(\.\.\.?)(.*)$/.exec(range);
+		if (!match) {
+			return {kind: 'error', message: '--compare needs A..B or A...B'};
+		}
+		if (revisions.length) {
+			return {
+				kind: 'error',
+				message: '--compare cannot be combined with other revisions'
+			};
+		}
+		// As in git, a side left out means HEAD.
+		compare = {
+			from: match[1] || 'HEAD',
+			to: match[3] || 'HEAD',
+			mergeBase: match[2] === '...'
+		};
+		revisions.push(range);
 	}
 
 	if (revisions.length) query.revisions = revisions;
@@ -134,5 +172,11 @@ export function parseArgs(argv: readonly string[]): Command {
 	if (query.follow && paths?.length !== 1) {
 		return {kind: 'error', message: '--follow needs exactly one path after --'};
 	}
-	return {kind: 'view', path, query, ...(ascii ? {ascii} : {})};
+	return {
+		kind: 'view',
+		path,
+		query,
+		...(ascii ? {ascii} : {}),
+		...(compare ? {compare} : {})
+	};
 }

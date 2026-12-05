@@ -124,6 +124,22 @@ export interface FileDiff {
 	oldMode?: string;
 	newMode?: string;
 	similarity?: number;
+	/** Full object ids of the file before and after; all zeros on a side where it is missing. */
+	oldBlob?: string;
+	newBlob?: string;
 	binary: boolean;
+	/** For binary files: size in bytes before and after, null on a side where it is missing. */
+	oldSize?: number | null;
+	newSize?: number | null;
 	hunks: Hunk[];
+}
+
+/** Two revisions compared: the commits compared and what changed between them. */
+export interface Comparison {
+	/** The commit compared from: the first revision, or the merge base with `mergeBase`. */
+	base: string;
+	/** The commit compared to. */
+	target: string;
+	files: FileChange[];
+	diff: FileDiff[];
 }

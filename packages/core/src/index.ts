@@ -2,6 +2,7 @@
 
 export {openRepository, Repository} from './repository.js';
 export type {
+	CompareOptions,
 	DiffOptions,
 	ListCommitsOptions,
 	OpenOptions
@@ -19,6 +20,8 @@ export {
 	UP
 } from './graph.js';
 export type {GraphOptions, GraphRow} from './graph.js';
+export {diffWords, pairChangedLines, tokenize} from './words.js';
+export type {WordDiff, WordSpan} from './words.js';
 export type {LogQuery} from './log.js';
 export {refsByCommit} from './refs.js';
 export {sanitizeForTerminal} from './sanitize.js';
@@ -32,6 +35,7 @@ export {
 	GitTooOldError,
 	InvalidHashError,
 	InvalidQueryError,
+	NoMergeBaseError,
 	NotARepositoryError,
 	UnknownRevisionError
 } from './errors.js';

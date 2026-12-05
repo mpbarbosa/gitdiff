@@ -1,11 +1,13 @@
 import type {
 	Commit,
 	CommitDetails,
+	Comparison,
 	FileDiff,
 	LogQuery,
 	RefList,
 	Repository
 } from '@gitdiff/core';
+import type {CompareOptions, DiffOptions} from '@gitdiff/core';
 import {
 	drawsGraph,
 	GraphLayout,
@@ -19,7 +21,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 /** The parts of a Repository the UI uses, so tests can substitute their own. */
 export type RepositoryApi = Pick<
 	Repository,
-	'listCommits' | 'listRefs' | 'getCommit' | 'getDiff'
+	'listCommits' | 'listRefs' | 'getCommit' | 'getDiff' | 'compare'
 >;
 
 export interface CommitLog {
@@ -183,32 +185,43 @@ export type DetailState =
 	| {status: 'ready'; details: CommitDetails; diff: FileDiff[]}
 	| {status: 'error'; error: unknown};
 
+export type ComparisonState =
+	| {status: 'loading'}
+	| {status: 'ready'; comparison: Comparison}
+	| {status: 'error'; error: unknown};
+
 const CACHE_SIZE = 50;
 
 /**
- * Details and diff of the selected commit. Waits `delay` ms after the selection settles so that
- * holding down j does not start a git process per commit. Results are cached by hash.
+ * Loads something slow, keyed by `key`, `delay` ms after the key settles, so that holding down j
+ * does not start a git process per commit. Results are cached by key; null loads nothing.
  */
-export function useCommitDetails(
-	repo: RepositoryApi,
-	hash: string | null,
-	delay = 60
-): DetailState {
-	const cache = useRef(new Map<string, DetailState>());
+function useDelayedLoad<T>(
+	key: string | null,
+	load: () => Promise<T>,
+	delay: number
+):
+	| {status: 'loading'}
+	| {status: 'ready'; value: T}
+	| {status: 'error'; error: unknown} {
+	type State = {status: 'ready'; value: T} | {status: 'error'; error: unknown};
+	const cache = useRef(new Map<string, State>());
 	const [, setVersion] = useState(0);
+	const loader = useRef(load);
+	loader.current = load;
 
 	useEffect(() => {
-		if (!hash || cache.current.has(hash)) return;
+		if (key === null || cache.current.has(key)) return;
 		let live = true;
-		const store = (state: DetailState) => {
+		const store = (state: State) => {
 			const map = cache.current;
-			map.set(hash, state);
+			map.set(key, state);
 			if (map.size > CACHE_SIZE) map.delete(map.keys().next().value!);
 			if (live) setVersion((v) => v + 1);
 		};
 		const timer = setTimeout(() => {
-			Promise.all([repo.getCommit(hash), repo.getDiff(hash)]).then(
-				([details, diff]) => store({status: 'ready', details, diff}),
+			loader.current().then(
+				(value) => store({status: 'ready', value}),
 				(error: unknown) => store({status: 'error', error})
 			);
 		}, delay);
@@ -216,7 +229,51 @@ export function useCommitDetails(
 			live = false;
 			clearTimeout(timer);
 		};
-	}, [repo, hash, delay]);
+	}, [key, delay]);
 
-	return (hash && cache.current.get(hash)) || {status: 'loading'};
+	return (key !== null && cache.current.get(key)) || {status: 'loading'};
+}
+
+/**
+ * Details and diff of the selected commit, `delay` ms after the selection settles. Cached by
+ * hash and options.
+ */
+export function useCommitDetails(
+	repo: RepositoryApi,
+	hash: string | null,
+	delay = 60,
+	options: DiffOptions = {}
+): DetailState {
+	const key = hash && `${hash} ${JSON.stringify(options)}`;
+	const state = useDelayedLoad(
+		key,
+		() =>
+			Promise.all([
+				repo.getCommit(hash!, options),
+				repo.getDiff(hash!, options)
+			]),
+		delay
+	);
+	if (state.status !== 'ready') return state;
+	const [details, diff] = state.value;
+	return {status: 'ready', details, diff};
+}
+
+/** Two revisions compared, loaded like useCommitDetails. Null `to` loads nothing. */
+export function useComparison(
+	repo: RepositoryApi,
+	from: string,
+	to: string | null,
+	delay = 60,
+	options: CompareOptions = {}
+): ComparisonState {
+	const key = to && JSON.stringify([from, to, options]);
+	const state = useDelayedLoad(
+		key,
+		() => repo.compare(from, to!, options),
+		delay
+	);
+	return state.status === 'ready'
+		? {status: 'ready', comparison: state.value}
+		: state;
 }
