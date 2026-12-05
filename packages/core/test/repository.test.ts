@@ -327,6 +327,20 @@ describe('getCommit', () => {
 		]);
 	});
 
+	it('still diffs against the real parent after listing rewritten parents', async () => {
+		const repo = await open('tangled');
+		const listed = await collect(repo, {
+			paths: ['a.txt'],
+			rewriteParents: true
+		});
+		const a5 = listed.find((c) => c.subject === 'A5')!;
+		// Rewritten: the merges between A4 and A5 do not touch a.txt, so A4 is listed as the parent.
+		expect(a5.parents).toEqual([subject('tangled', 'A4')]);
+		// The diff is still against the real parent, so the merged files do not show up in it.
+		const diff = await repo.getDiff(a5.hash);
+		expect(diff.map((f) => f.newPath)).toEqual(['a.txt']);
+	});
+
 	it('returns no files for an empty commit', async () => {
 		const details = await (
 			await open('linear')

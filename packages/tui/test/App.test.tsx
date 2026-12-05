@@ -338,3 +338,126 @@ describe('App: choosing and filtering commits', () => {
 		);
 	});
 });
+
+describe('App: the commit graph', () => {
+	/** The list rows: everything above the divider under the commit list. */
+	const listOf = (screen: string) => screen.split('\n──')[0]!.split('\n');
+	const rowOf = (screen: string, subject: string) =>
+		listOf(screen).find((line) => line.includes(subject)) ?? '';
+
+	it('draws merges, branches and where they fork', async () => {
+		const {waitFor} = await start('merges');
+		const text = await waitFor(
+			(s) => s.includes('Base') && s.includes('[HEAD → main]'),
+			'the merges history'
+		);
+		expect(rowOf(text, 'Octopus merge')).toContain('●─┬─┬─╮ [HEAD → main]');
+		expect(rowOf(text, 'Add octo-c')).toContain('│ │ │ ●');
+		expect(rowOf(text, "Merge branch 'feature'")).toContain('●─┼─┴─╯');
+		expect(rowOf(text, 'Feature: second')).toContain('│ ●');
+		expect(rowOf(text, 'Base')).toContain('●─╯');
+	});
+
+	it('draws with ASCII when asked to', async () => {
+		const {waitFor} = await start('merges', {charset: 'ascii'});
+		const text = await waitFor((s) => s.includes('Base'), 'the history');
+		expect(rowOf(text, 'Octopus merge')).toContain('*-.-.-.');
+		expect(rowOf(text, 'Base')).toContain("*-'");
+		expect(listOf(text).join('\n')).not.toMatch(/[●│─╮╯]/);
+	});
+
+	it('shows first parents only with p, and every parent again', async () => {
+		const {waitFor, press} = await start('merges');
+		await waitFor((s) => s.includes('Base'), 'the history');
+		await press('p');
+		let text = await waitFor(
+			(s) => s.includes('Base') && !s.includes('Add octo-a'),
+			'the first-parent history'
+		);
+		expect(text).toContain('Showing first parents only');
+		expect(rowOf(text, 'Octopus merge')).not.toContain('┬');
+		expect(listOf(text).filter((line) => line.includes('●'))).toHaveLength(4);
+		await press('p');
+		text = await waitFor((s) => s.includes('Add octo-a'), 'every parent');
+		expect(text).toContain('Showing every parent');
+	});
+
+	it('switches to date order with o', async () => {
+		const {waitFor, press} = await start('merges');
+		let text = await waitFor((s) => s.includes('Base'), 'the history');
+		const order = (screen: string) =>
+			['Feature: second', 'Main moves on'].map((subject) =>
+				listOf(screen).findIndex((line) => line.includes(subject))
+			);
+		// Topological order keeps the feature branch together, before main's own commit.
+		const [feature, main] = order(text);
+		expect(feature).toBeLessThan(main!);
+		await press('o');
+		text = await waitFor(
+			(s) => s.includes('Date order') && s.includes('Base'),
+			'the history in date order'
+		);
+		const [feature2, main2] = order(text);
+		expect(main2).toBeLessThan(feature2!);
+	});
+
+	it('hides remote branches and their commits with R', async () => {
+		const {waitFor, press} = await start('merges', {
+			initialQuery: {all: true}
+		});
+		await waitFor((s) => s.includes('[origin/review]'), 'the remote branch');
+		await press('R');
+		await waitFor(
+			(s) =>
+				s.includes('Hiding remote branches') &&
+				s.includes('Octopus merge') &&
+				!s.includes('Review: tidy'),
+			'the history without remotes'
+		);
+		// The status bar names the setting once the notice gives way.
+		await press('j');
+		const text = await waitFor(
+			(s) => s.includes('no remotes'),
+			'the status bar'
+		);
+		expect(text).not.toContain('[origin/review]');
+	});
+
+	it('keeps view settings when filters are applied from the form', async () => {
+		const {waitFor, press} = await start('merges', {
+			initialQuery: {firstParent: true, order: 'date'}
+		});
+		await waitFor((s) => s.includes('first parents · date order'), 'the view');
+		await press('f');
+		await waitFor((s) => s.includes('Filter commits'), 'the form');
+		await press('Ana', keys.enter);
+		await waitFor(
+			(s) => s.includes('author:Ana · first parents · date order'),
+			'the filter added to the same view'
+		);
+	});
+
+	it('draws no graph for filters that skip the commits in between', async () => {
+		const {waitFor} = await start('merges', {
+			initialQuery: {grep: '^Add'}
+		});
+		const text = await waitFor((s) => s.includes('Add octo-a'), 'the matches');
+		expect(listOf(text).join('\n')).not.toMatch(/[●│]/);
+	});
+
+	it('leaves no line hanging below a range', async () => {
+		const {waitFor} = await start('tangled', {
+			initialQuery: {revisions: ['x..main']}
+		});
+		// Lines to parents outside the range are only dropped once the whole range is listed.
+		const text = await waitFor(
+			(s) => s.includes(' A4') && /1\/9(?![+\d])/.test(s),
+			'the whole range'
+		);
+		const rows = listOf(text).filter((line) => line.includes('●'));
+		// A4's parent and Y2's parents are outside the range: no line leads to them.
+		expect(rows.at(-1)).toContain('A4');
+		expect(rows.at(-1)).not.toMatch(/[│╮╭]/);
+		expect(rowOf(text, 'Y2: merge X1')).not.toMatch(/[╮┬]/);
+	});
+});

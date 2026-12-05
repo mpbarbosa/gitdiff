@@ -92,9 +92,39 @@ export function layoutRow(
 				? truncate(text, room)
 				: fit(text, Math.min(fixed, room));
 		if (!fitted) continue;
-		out.push({...style, text: fitted});
+		append(out, {...style, text: fitted});
 		used += stringWidth(fitted);
 	}
-	if (used < width) out.push({...fill, text: ' '.repeat(width - used)});
+	if (used < width) append(out, {...fill, text: ' '.repeat(width - used)});
 	return out;
+}
+
+const STYLE_KEYS = [
+	'color',
+	'backgroundColor',
+	'bold',
+	'dimColor',
+	'inverse'
+] as const;
+
+const shows = (s: Style) => Boolean(s.backgroundColor || s.inverse);
+
+/**
+ * Adds a segment, joining it to the previous one when that looks the same: when their styles
+ * match, or when it is only spaces and neither has a background (a space shows no foreground).
+ * Ink draws each segment as its own element, so a graph or a ref list drawn in many small
+ * segments would otherwise cost a redraw dearly.
+ */
+function append(out: LaidOutSegment[], segment: LaidOutSegment): void {
+	const last = out.at(-1);
+	const blank = !segment.text.trim();
+	if (
+		last &&
+		((blank && !shows(segment) && !shows(last)) ||
+			STYLE_KEYS.every((key) => last[key] === segment[key]))
+	) {
+		out[out.length - 1] = {...last, text: last.text + segment.text};
+		return;
+	}
+	out.push(segment);
 }

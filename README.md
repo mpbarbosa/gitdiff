@@ -17,7 +17,9 @@ gitdiff -C ../other-repo --all --since="2 weeks ago" --grep=fix
 gitdiff --follow -- src/new-name.ts
 ```
 
-The filters are `--author`, `--since`/`--after`, `--until`/`--before`, `--grep`, `-i`, `-S<string>`, `-G<regex>`, `--follow` and `--all`; `gitdiff --help` lists them. `-C <dir>` picks the repository, as in git.
+The filters are `--author`, `--since`/`--after`, `--until`/`--before`, `--grep`, `-i`, `-S<string>`, `-G<regex>`, `--follow` and `--all`; `--first-parent`, `--topo-order` and `--date-order` work as in git too. `gitdiff --help` lists them. `-C <dir>` picks the repository, as in git.
+
+The commit list draws the branch graph next to each subject, with the same edges as `git log --graph`. Lines are drawn with box-drawing characters, or ASCII when the locale is not UTF-8 or `--ascii` is given. Filters that pick commits by author, message or content leave out the commits in between, so those lists have no graph.
 
 The screen shows the commit list on top and the selected commit below: its metadata, message, changed files and diff. Inside it, `r` picks what to show (HEAD, all refs, or one branch, tag or remote), `f` edits the filters, and `/` searches the commits already loaded.
 
@@ -36,6 +38,9 @@ The screen shows the commit list on top and the selected commit below: its metad
 | `r`                  | Pick a ref, or all refs         | Pick a ref         |
 | `f`                  | Edit filters                    | Edit filters       |
 | `F`                  | Clear filters                   | Clear filters      |
+| `p`                  | First parents only, or all      | Same               |
+| `o`                  | Topological or date order       | Same               |
+| `R`                  | Hide or show remote branches    | Same               |
 | `q`                  | Quit                            | Back to the list   |
 | `Esc`                |                                 | Back to the list   |
 | `?`                  | Help                            | Help               |
@@ -50,7 +55,12 @@ The screen shows the commit list on top and the selected commit below: its metad
 ## Using the core package
 
 ```ts
-import {openRepository, refsByCommit, sanitizeForTerminal} from '@gitdiff/core';
+import {
+	GraphLayout,
+	openRepository,
+	refsByCommit,
+	sanitizeForTerminal
+} from '@gitdiff/core';
 
 const repo = await openRepository('/path/to/repo');
 const {head, refs} = await repo.listRefs();
@@ -60,6 +70,10 @@ for await (const commit of repo.listCommits({
 	limit: 100
 })) {
 	console.log(sanitizeForTerminal(commit.subject));
+}
+const graph = new GraphLayout(); // one row per commit, children first
+for await (const c of repo.listCommits({order: 'topo', rewriteParents: true})) {
+	const row = graph.push(c.hash, c.parents); // row.column, row.cells, row.colors
 }
 const details = await repo.getCommit(hash); // message and changed files
 const diff = await repo.getDiff(hash); // files, hunks and lines
@@ -86,12 +100,13 @@ npm run build
 | ---------- | ------------------------------------------------------------------------------------------------- |
 | `empty`    | A repository with no commits.                                                                     |
 | `linear`   | An empty commit, a 300-character subject, wide characters and emoji, tags on commits behind HEAD. |
-| `merges`   | A two-parent merge and a four-parent octopus merge.                                               |
+| `merges`   | A two-parent merge, a four-parent octopus merge, and a remote branch with a commit of its own.    |
 | `renames`  | Exact and edited renames, binary files, a mode change, a deletion.                                |
 | `encoding` | A Latin-1 message with an encoding header, and a message with invalid UTF-8 bytes.                |
 | `hostile`  | Escape sequences in subject, body and author name; refs named like command-line options.          |
 | `detached` | HEAD detached behind its branch.                                                                  |
 | `shallow`  | A depth-2 clone of `linear`.                                                                      |
+| `tangled`  | A criss-cross merge, a late merge of an old branch, and a second root merged in.                  |
 
 The builds are reproducible: identities, dates and config are pinned, so the same git version always produces the same hashes.
 

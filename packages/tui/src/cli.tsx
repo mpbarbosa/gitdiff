@@ -13,6 +13,7 @@ import {
 import {render} from 'ink';
 import {App} from './App.js';
 import {parseArgs, USAGE} from './args.js';
+import {detectCharset} from './graph.js';
 
 function fail(message: string, code = 1): never {
 	// Messages may quote repository data (a path, git's stderr), so they are sanitized too.
@@ -48,14 +49,18 @@ async function main(): Promise<void> {
 		);
 	}
 
-	const instance = render(<App repo={repo} initialQuery={command.query} />, {
-		// Both ends are terminals (checked above). Without this, Ink turns interactive mode off
-		// whenever CI=true is set, and draws nothing until exit.
-		interactive: true,
-		alternateScreen: true,
-		incrementalRendering: true,
-		exitOnCtrlC: true
-	});
+	const charset = command.ascii ? 'ascii' : detectCharset();
+	const instance = render(
+		<App repo={repo} initialQuery={command.query} charset={charset} />,
+		{
+			// Both ends are terminals (checked above). Without this, Ink turns interactive mode off
+			// whenever CI=true is set, and draws nothing until exit.
+			interactive: true,
+			alternateScreen: true,
+			incrementalRendering: true,
+			exitOnCtrlC: true
+		}
+	);
 
 	let crash: unknown = null;
 	const crashed = (error: unknown) => {

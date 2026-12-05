@@ -5,10 +5,12 @@
 import {execFileSync} from 'node:child_process';
 import {describe, expect, it} from 'vitest';
 import {openRepository, type Commit} from '../src/index.js';
+import {expectGitGraph} from './graph-check.js';
 
 const path = process.env.GITDIFF_LARGE_REPO;
 const COMMITS = 1000;
 const DIFFED = 200;
+const GRAPHED = 20_000;
 
 describe.skipIf(!path)(`large repository (${path})`, () => {
 	const field = (format: string) =>
@@ -62,5 +64,18 @@ describe.skipIf(!path)(`large repository (${path})`, () => {
 				).toBe(change.deletions);
 			});
 		}
+	}, 120_000);
+
+	it(`draws the graph of the first ${GRAPHED} commits of all refs as git log --graph does`, async () => {
+		await expectGitGraph(path!, {all: true}, ['--all'], GRAPHED);
+	}, 120_000);
+
+	it('draws the first-parent graph as git log --graph --first-parent does', async () => {
+		await expectGitGraph(
+			path!,
+			{firstParent: true},
+			['--first-parent'],
+			GRAPHED
+		);
 	}, 120_000);
 });

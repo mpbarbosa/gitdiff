@@ -80,13 +80,14 @@ export function badges(
 	return shown;
 }
 
-/** One line of the commit list. */
+/** One line of the commit list. `graph` goes between the author and the subject. */
 export function commitRow(
 	commit: Commit,
 	refs: readonly Ref[],
 	head: Head | null,
 	width: number,
-	now: number
+	now: number,
+	graph: readonly Segment[] = []
 ): Row {
 	const columns = listColumns(width);
 	// Every column is followed by its own space, so a truncated cell never touches the next one.
@@ -109,6 +110,8 @@ export function commitRow(
 		);
 		used += columns.date + columns.author + 2;
 	}
+	row.push(...graph);
+	used += graph.reduce((sum, s) => sum + displayWidth(s.text), 0);
 	const room = width - used;
 	row.push(
 		...badges(commit.hash, refs, head, Math.max(12, Math.floor(room * 0.4)))

@@ -11,7 +11,10 @@ export interface Signature {
 export interface Commit {
 	/** Full hash: 40 hex characters, or 64 in a SHA-256 repository. */
 	hash: string;
-	/** Empty for a root commit; two or more for a merge. */
+	/**
+	 * Empty for a root commit; two or more for a merge. From `listCommits` with `rewriteParents`
+	 * and a path filter, these are the rewritten parents (see there), not the real ones.
+	 */
 	parents: string[];
 	author: Signature;
 	committer: Signature;

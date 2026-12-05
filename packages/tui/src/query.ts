@@ -28,7 +28,21 @@ export function describeQuery(query: LogQuery): string {
 	const paths = (query.paths ?? []).filter(set);
 	if (paths.length)
 		parts.push(`${query.follow ? 'follow ' : ''}-- ${paths.join(' ')}`);
+	if (query.firstParent) parts.push('first parents');
+	if (query.order === 'date') parts.push('date order');
+	if (query.hideRemotes) parts.push('no remotes');
 	return parts.join(' · ');
+}
+
+/** How the commits are shown rather than which: kept when filters or the ref change. */
+export function viewSettings(
+	query: LogQuery
+): Pick<LogQuery, 'order' | 'firstParent' | 'hideRemotes'> {
+	return {
+		...(query.order ? {order: query.order} : {}),
+		...(query.firstParent ? {firstParent: true} : {}),
+		...(query.hideRemotes ? {hideRemotes: true} : {})
+	};
 }
 
 /** The query without its revision choice: the filters a ref picker keeps. */
@@ -42,11 +56,12 @@ export function withRevisions(
 	return {...filters, ...choice};
 }
 
-/** The query with every filter removed, keeping its revisions. */
+/** The query with every filter removed, keeping its revisions and view settings. */
 export function withoutFilters(query: LogQuery): LogQuery {
 	return {
 		...(query.revisions ? {revisions: query.revisions} : {}),
-		...(query.all ? {all: true} : {})
+		...(query.all ? {all: true} : {}),
+		...viewSettings(query)
 	};
 }
 
