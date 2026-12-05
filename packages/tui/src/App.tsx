@@ -127,6 +127,7 @@ export function App({
 	const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
 	const [preferSplit, setPreferSplit] = useState(true);
 	const [expanded, setExpanded] = useState(false);
+	const [wholeFiles, setWholeFiles] = useState(false);
 	const [compare, setCompare] = useState<Compare | null>(
 		initialCompare ?? null
 	);
@@ -142,7 +143,7 @@ export function App({
 	const detailHeight = Math.max(1, height - 2 - listHeight);
 
 	const commit = log.commits[selected] ?? null;
-	const diffOptions = {ignoreWhitespace};
+	const diffOptions = {ignoreWhitespace, wholeFiles};
 	const compareTo = compare ? (compare.to ?? commit?.hash ?? null) : null;
 	const detail = useCommitDetails(
 		repo,
@@ -312,6 +313,14 @@ export function App({
 					);
 				}
 				return setNotice(preferSplit ? 'Unified diff' : 'Side by side');
+			}
+			if (input === 'a') {
+				setWholeFiles(!wholeFiles);
+				return setNotice(
+					wholeFiles
+						? 'Showing only the changes'
+						: 'Showing whole files: every line before and after'
+				);
 			}
 			if (input === 'e') {
 				setExpanded(!expanded);
@@ -520,7 +529,8 @@ export function App({
 			`comparing ${revision(compare.from)}${compare.mergeBase ? '...' : '..'}${
 				compareTo ? revision(compareTo) : '?'
 			}`,
-		ignoreWhitespace && 'ignoring whitespace'
+		ignoreWhitespace && 'ignoring whitespace',
+		wholeFiles && 'whole files'
 	]
 		.filter(Boolean)
 		.join(', ');

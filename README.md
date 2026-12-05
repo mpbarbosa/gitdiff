@@ -21,7 +21,7 @@ The filters are `--author`, `--since`/`--after`, `--until`/`--before`, `--grep`,
 
 The commit list draws the branch graph next to each subject, with the same edges as `git log --graph`. Lines are drawn with box-drawing characters, or ASCII when the locale is not UTF-8 or `--ascii` is given. Filters that pick commits by author, message or content leave out the commits in between, so those lists have no graph.
 
-Diffs detect renames and copies (`-M -C`), highlight syntax, and mark the words that changed within a line. They go side by side when the terminal is at least 160 columns wide, and are unified otherwise. Binary files show their size before and after; a file with more than 400 changed lines is collapsed until `e` expands it.
+Diffs detect renames and copies (`-M -C`), highlight syntax, and mark the words that changed within a line. They go side by side when the terminal is at least 160 columns wide, and are unified otherwise. `a` shows whole files instead of only the changes: every line of the file before and after, with the changes lined up, so side by side puts the old file next to the new one. Binary files show their size before and after; a file with more than 400 changed lines is collapsed until `e` expands it.
 
 To compare two commits or refs instead of reading one commit at a time, press `m` on one commit and then select another, or start with a range:
 
@@ -54,6 +54,7 @@ The screen shows the commit list on top and the selected commit below: its metad
 | `R`                  | Hide or show remote branches    | Same               |
 | `w`                  | Ignore or show whitespace       | Same               |
 | `s`                  | Side by side or unified         | Same               |
+| `a`                  | Whole files or only changes     | Same               |
 | `e`                  | Expand or collapse large diffs  | Same               |
 | `m`                  | Compare from this commit; stop  | Same               |
 | `.`                  | Compare from the merge base     | Same               |

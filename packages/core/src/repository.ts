@@ -56,6 +56,12 @@ export interface DiffOptions {
 	paths?: readonly string[];
 	/** Ignore changes in whitespace, like `git diff -w`. */
 	ignoreWhitespace?: boolean;
+	/**
+	 * Show every line of each changed text file, not only the changes and three lines around them:
+	 * each file then has one hunk holding the whole file before and after. Changes nothing for
+	 * files with no changed lines (a pure rename, a mode change) or for binary files.
+	 */
+	wholeFiles?: boolean;
 }
 
 export interface CompareOptions extends DiffOptions {
@@ -91,6 +97,13 @@ const DIFF_TREE = [
 	'--no-ext-diff',
 	'--no-textconv'
 ];
+
+/**
+ * Context for `wholeFiles`: more lines than any file has. Not INT_MAX: git merges two hunks when
+ * the gap between them is up to twice the context, and that sum must still fit in a signed 32-bit
+ * int on builds where xdiff's `long` is 32 bits.
+ */
+const WHOLE_FILE_CONTEXT = 1_000_000_000;
 
 /** The revision and option part of a diff-tree call: `from` null means a root commit. */
 function diffArgs(
@@ -335,6 +348,7 @@ export class Repository {
 			'--full-index',
 			'--src-prefix=a/',
 			'--dst-prefix=b/',
+			...(options.wholeFiles ? [`--unified=${WHOLE_FILE_CONTEXT}`] : []),
 			...diffArgs(from, to, options)
 		]);
 		const files = parseUnifiedDiff(decode(output));

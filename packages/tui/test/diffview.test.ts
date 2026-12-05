@@ -163,7 +163,7 @@ describe('large diffs', () => {
 	it('are collapsed until expanded', () => {
 		const collapsed = text(diffRows([file([big])], unified), 80);
 		expect(collapsed).toContain(
-			'Large diff collapsed: 401 lines. Press e to expand.'
+			'Large diff collapsed: 401 changed lines. Press e to expand.'
 		);
 		expect(collapsed.join('\n')).not.toContain('line 0');
 		const expanded = text(
@@ -171,6 +171,17 @@ describe('large diffs', () => {
 			80
 		);
 		expect(expanded).toContain('+line 400');
+	});
+
+	it('count only changed lines, so a whole file with few changes stays open', () => {
+		const whole = hunk([
+			...Array.from({length: LARGE_FILE_LINES * 2}, (_, i) => ` same ${i}`),
+			'-old end',
+			'+new end'
+		]);
+		const rows = text(diffRows([file([whole])], unified), 80).join('\n');
+		expect(rows).not.toContain('Large diff collapsed');
+		expect(rows).toContain('+new end');
 	});
 
 	it('leave the other files alone', () => {

@@ -28,7 +28,10 @@ export interface DiffView {
 	expanded: boolean;
 }
 
-/** Files with more diff lines than this are collapsed until expanded. */
+/**
+ * Files with more added and deleted lines than this are collapsed until expanded. Unchanged lines
+ * do not count, so showing whole files collapses no more files than showing only the changes.
+ */
 export const LARGE_FILE_LINES = 400;
 
 /** Narrowest terminal that gets side by side: two 80-column halves. */
@@ -283,7 +286,10 @@ function fileHeader(file: FileDiff): Row[] {
 }
 
 const changedLines = (file: FileDiff) =>
-	file.hunks.reduce((sum, h) => sum + h.lines.length, 0);
+	file.hunks.reduce(
+		(sum, h) => sum + h.lines.filter((l) => l.type !== 'context').length,
+		0
+	);
 
 /** The diff of every file, as rows `view.width` wide. */
 export function diffRows(files: readonly FileDiff[], view: DiffView): Row[] {
@@ -294,7 +300,7 @@ export function diffRows(files: readonly FileDiff[], view: DiffView): Row[] {
 		if (size > LARGE_FILE_LINES && !view.expanded) {
 			rows.push([
 				{
-					text: `Large diff collapsed: ${size.toLocaleString('en')} lines. Press e to expand.`,
+					text: `Large diff collapsed: ${size.toLocaleString('en')} changed lines. Press e to expand.`,
 					dimColor: true
 				}
 			]);

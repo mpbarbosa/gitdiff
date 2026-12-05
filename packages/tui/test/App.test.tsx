@@ -502,7 +502,9 @@ describe('App diffs', () => {
 		const {waitFor, press} = await openEdits();
 		await waitFor(
 			(s) =>
-				s.includes('Large diff collapsed: 1,200 lines. Press e to expand.'),
+				s.includes(
+					'Large diff collapsed: 1,200 changed lines. Press e to expand.'
+				),
 			'the collapsed note'
 		);
 		await press('e');
@@ -518,6 +520,30 @@ describe('App diffs', () => {
 			(s) => s.includes('Binary file: 1000 B → 1.5 KiB (+500 B)'),
 			'the binary summary'
 		);
+	});
+
+	it('shows whole files on a, the old file beside the new one', async () => {
+		const {waitFor, press} = await openEdits({size: {columns: 170, rows: 200}});
+		// Only the changes: three lines around them, so src/app.ts starts at line 2.
+		const changes = await waitFor(
+			(s) => s.includes('@@ -2,13 +2,14 @@'),
+			'the changes in src/app.ts'
+		);
+		const firstLine = /^ *1 +import \{join\}.*│ *1 +import \{join\}/m;
+		expect(changes).not.toMatch(firstLine);
+		await press('a');
+		await waitFor((s) => s.includes('Showing whole files'), 'the notice');
+		const whole = await waitFor(
+			(s) => s.includes('@@ -1,14 +1,15 @@'),
+			'the whole of src/app.ts'
+		);
+		// Line 1 of the old file beside line 1 of the new, and the changes still paired.
+		expect(whole).toMatch(firstLine);
+		expect(whole).toMatch(/\d+ -.*Hello.*│ *\d+ \+.*Hi/);
+		await press('j', 'k');
+		await waitFor((s) => s.includes('whole files'), 'the status');
+		await press('a');
+		await waitFor((s) => s.includes('@@ -2,13 +2,14 @@'), 'only the changes');
 	});
 
 	it('shows diffs side by side when wide enough, and unified on s', async () => {

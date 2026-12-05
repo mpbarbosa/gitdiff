@@ -12,6 +12,7 @@ import {
 	UnknownRevisionError,
 	type FileDiff
 } from '../src/index.js';
+import {decode} from '../src/git.js';
 import {
 	FIXTURE_NAMES,
 	type FixtureName
@@ -166,6 +167,71 @@ describe('diffs agree with git diff', () => {
 				}
 			}
 		);
+	});
+});
+
+/** One side of a file, rebuilt from its diff lines: what `git cat-file blob` gives for that side. */
+function sideOf(file: FileDiff, side: 'old' | 'new'): string {
+	const skip = side === 'old' ? 'add' : 'delete';
+	const lines = file.hunks
+		.flatMap((h) => h.lines)
+		.filter((l) => l.type !== skip);
+	if (!lines.length) return '';
+	return (
+		lines.map((l) => l.content).join('\n') +
+		(lines.at(-1)!.noNewlineAtEnd ? '' : '\n')
+	);
+}
+
+describe('whole files', () => {
+	describe.each(repos)('%s', (name) => {
+		it('agree with git diff -U, every commit, with and without -w', async () => {
+			const repo = await openRepository(fixtures[name]);
+			for (const hash of commitsOf(name)) {
+				for (const ignoreWhitespace of [false, true]) {
+					const diff = await repo.getDiff(hash, {
+						ignoreWhitespace,
+						wholeFiles: true
+					});
+					const patch = git(name, [
+						'show',
+						'--format=',
+						'--diff-merges=first-parent',
+						...DIFF,
+						...(ignoreWhitespace ? ['-w'] : []),
+						'--unified=1000000000',
+						'--patch',
+						hash
+					]);
+					expect(ourHunks(diff), hash).toEqual(gitHunks(patch));
+				}
+			}
+		});
+
+		it('hold every line of both sides, in one hunk', async () => {
+			const repo = await openRepository(fixtures[name]);
+			const blob = (id: string | undefined) =>
+				!id || /^0+$/.test(id)
+					? ''
+					: decode(
+							execFileSync('git', ['cat-file', 'blob', id], {
+								cwd: fixtures[name],
+								maxBuffer: 1 << 28
+							})
+						);
+			for (const hash of commitsOf(name)) {
+				for (const file of await repo.getDiff(hash, {wholeFiles: true})) {
+					if (file.binary || !file.hunks.length) continue;
+					expect(file.hunks, `${hash} ${file.newPath}`).toHaveLength(1);
+					expect(sideOf(file, 'old'), `${hash} ${file.oldPath}`).toBe(
+						blob(file.oldBlob)
+					);
+					expect(sideOf(file, 'new'), `${hash} ${file.newPath}`).toBe(
+						blob(file.newBlob)
+					);
+				}
+			}
+		});
 	});
 });
 

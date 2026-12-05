@@ -70,6 +70,7 @@ const HELP: [keys: string, action: string][] = [
 	['R', 'Hide or show remote branches'],
 	['w', 'Ignore or show whitespace changes in diffs'],
 	['s', 'Side-by-side diffs (160 columns or wider) or unified'],
+	['a', 'Whole files (every line, changes aligned) or only the changes'],
 	['e', 'Expand or collapse large diffs'],
 	[
 		'm',
