@@ -219,8 +219,11 @@ function useDelayedLoad<T>(
 			if (map.size > CACHE_SIZE) map.delete(map.keys().next().value!);
 			if (live) setVersion((v) => v + 1);
 		};
+		// The loader of the render this key came from. Reading loader.current when the timer fires
+		// could pick up a newer render's loader, whose options differ, and store its result here.
+		const load = loader.current;
 		const timer = setTimeout(() => {
-			loader.current().then(
+			load().then(
 				(value) => store({status: 'ready', value}),
 				(error: unknown) => store({status: 'error', error})
 			);

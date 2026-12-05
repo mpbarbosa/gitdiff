@@ -9,7 +9,12 @@ import {Box, useApp, useInput, useWindowSize, type Key} from 'ink';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {HelpScreen, RowView, RowWindow} from './components.js';
 import {FilterForm, RefPicker} from './dialogs.js';
-import {SPLIT_MIN_WIDTH, type ColorMode, type DiffView} from './diffview.js';
+import {
+	isChangeStart,
+	SPLIT_MIN_WIDTH,
+	type ColorMode,
+	type DiffView
+} from './diffview.js';
 import {graphSegments, usedColumns, type Charset} from './graph.js';
 import {editLine} from './input.js';
 import {describeQuery, withoutFilters, withRevisions} from './query.js';
@@ -62,6 +67,9 @@ type Mode = 'none' | 'help' | 'refs' | 'filters' | 'search';
 /** The graph gets about a tenth of the width, within these bounds, in columns of two cells. */
 const GRAPH_MIN_COLUMNS = 3;
 const GRAPH_MAX_COLUMNS = 12;
+
+/** Rows kept above a change jumped to with ] or [, so the lines before it show. */
+const CHANGE_MARGIN = 3;
 
 /** Smallest terminal the layout works in. */
 const MIN_ROWS = 8;
@@ -226,6 +234,11 @@ export function App({
 	useEffect(() => setDetailOffset(0), [commit?.hash]);
 
 	const lastDetailOffset = maxOffset(detailContent.length, detailHeight);
+	/** Detail rows where a change starts, for ] and [. */
+	const changes = useMemo(
+		() => detailContent.flatMap((row, i) => (isChangeStart(row) ? [i] : [])),
+		[detailContent]
+	);
 
 	const refsOf = (hash: string) => refs.byCommit.get(hash) ?? [];
 
@@ -313,6 +326,24 @@ export function App({
 					);
 				}
 				return setNotice(preferSplit ? 'Unified diff' : 'Side by side');
+			}
+			if (input === ']' || input === '[') {
+				if (!changes.length) return setNotice('No changes to jump to');
+				const offset = clamp(detailOffset, 0, lastDetailOffset);
+				const top = (row: number) =>
+					clamp(row - CHANGE_MARGIN, 0, lastDetailOffset);
+				const index =
+					input === ']'
+						? changes.findIndex((row) => top(row) > offset)
+						: changes.findLastIndex((row) => top(row) < offset);
+				if (index === -1) {
+					return setNotice(
+						input === ']' ? 'No more changes below' : 'No more changes above'
+					);
+				}
+				setFocus('detail');
+				setDetailOffset(top(changes[index]!));
+				return setNotice(`Change ${index + 1} of ${changes.length}`);
 			}
 			if (input === 'a') {
 				setWholeFiles(!wholeFiles);
@@ -517,7 +548,7 @@ export function App({
 			: '';
 	const hints = listFocused
 		? '/ search  r refs  f filter  Enter open  ? help  q quit'
-		: 'j/k scroll  Space page  q back  ? help';
+		: 'j/k scroll  ]/[ next/prev change  q back  ? help';
 	const detailPosition =
 		!listFocused && detailContent.length > detailHeight
 			? `  line ${detailOffset + 1}/${detailContent.length}`

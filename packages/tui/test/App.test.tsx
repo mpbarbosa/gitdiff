@@ -546,6 +546,54 @@ describe('App diffs', () => {
 		await waitFor((s) => s.includes('@@ -2,13 +2,14 @@'), 'only the changes');
 	});
 
+	it('jumps to the next and previous change on ] and [', async () => {
+		const {waitFor, press, screen} = await openEdits({
+			size: {columns: 100, rows: 30}
+		});
+		/** The detail pane: the rows under the divider, without the status bar. */
+		const detail = () => {
+			const lines = screen().split('\n');
+			const divider = lines.findIndex((l) => l.startsWith('── '));
+			return lines.slice(divider + 1, -1);
+		};
+		await press(']');
+		const first = await waitFor(
+			(s) => /Change 1 of \d+/.test(s),
+			'the first change'
+		);
+		const total = Number(/Change 1 of (\d+)/.exec(first)![1]);
+		expect(total).toBeGreaterThan(3);
+		// The change sits three rows down, under the lines before it. The first is big.txt,
+		// collapsed, so its header is where the change is.
+		expect(detail()[3]).toMatch(/^━━ big\.txt/);
+		const seen = [detail()[3]];
+		let step = 1;
+		while (true) {
+			await press(']');
+			const s = await waitFor(
+				(t) =>
+					t.includes(`Change ${step + 1} of ${total}`) ||
+					t.includes('No more changes below'),
+				`change ${step + 1}`
+			);
+			if (s.includes('No more changes below')) break;
+			step++;
+			const row = detail()[3]!;
+			expect(row, `change ${step}`).toMatch(/^([-+]|━━ )/);
+			seen.push(row);
+		}
+		// Changes on the last screen cannot reach the top; every other one was visited in order.
+		expect(step).toBeGreaterThan(1);
+		expect(new Set(seen).size).toBe(seen.length);
+		await press('[');
+		await waitFor(
+			(s) => s.includes(`Change ${step - 1} of ${total}`),
+			'the change before'
+		);
+		await press('g', '[');
+		await waitFor((s) => s.includes('No more changes above'), 'the top');
+	});
+
 	it('shows diffs side by side when wide enough, and unified on s', async () => {
 		const {waitFor, press} = await openEdits({size: {columns: 170, rows: 90}});
 		await waitFor((s) => /\d+ -.*Hello.*│ *\d+ \+.*Hi/.test(s), 'side by side');

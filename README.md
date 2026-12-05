@@ -54,6 +54,7 @@ The screen shows the commit list on top and the selected commit below: its metad
 | `R`                  | Hide or show remote branches    | Same               |
 | `w`                  | Ignore or show whitespace       | Same               |
 | `s`                  | Side by side or unified         | Same               |
+| `]` / `[`            | Next or previous change         | Same               |
 | `a`                  | Whole files or only changes     | Same               |
 | `e`                  | Expand or collapse large diffs  | Same               |
 | `m`                  | Compare from this commit; stop  | Same               |

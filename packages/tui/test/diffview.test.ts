@@ -4,6 +4,7 @@ import {
 	binarySummary,
 	diffRows,
 	formatSize,
+	isChangeStart,
 	LARGE_FILE_LINES,
 	type DiffView
 } from '../src/diffview.js';
@@ -190,6 +191,64 @@ describe('large diffs', () => {
 			80
 		);
 		expect(rows).toContain("+    console.log('Hi');");
+	});
+});
+
+describe('change starts, for jumping between changes', () => {
+	/** The text of every row marked as the start of a change. */
+	const starts = (files: FileDiff[], view: DiffView) =>
+		text(
+			diffRows(files, view).filter((row) => isChangeStart(row)),
+			view.width
+		);
+	const twoChanges = hunk([' a', '-b', '+B', '+extra', ' c', ' d', '+e', ' f']);
+
+	it('marks the first row of each run of changed lines, unified', () => {
+		expect(starts([file([twoChanges])], unified)).toEqual(['-b', '+e']);
+	});
+
+	it('marks the same runs side by side', () => {
+		const view: DiffView = {...unified, width: 161, split: true};
+		const marked = starts([file([twoChanges])], view).map((line) =>
+			line.split('│').map((h) => h.trim())
+		);
+		expect(marked).toEqual([
+			['2 -b', '2 +B'],
+			['', '6 +e']
+		]);
+	});
+
+	it('marks a run at the top of a hunk, and each hunk', () => {
+		const top = hunk(['-gone', ' kept'], 1, 1);
+		const later = hunk([' x', '+y'], 40, 39);
+		expect(starts([file([top, later])], unified)).toEqual(['-gone', '+y']);
+	});
+
+	it('marks the header of a file with no lines to show', () => {
+		const binary = file([], {
+			binary: true,
+			newPath: 'logo.png',
+			oldPath: 'logo.png'
+		});
+		const big = hunk(
+			Array.from({length: LARGE_FILE_LINES + 1}, (_, i) => `+line ${i}`)
+		);
+		expect(
+			starts(
+				[binary, file([big], {newPath: 'big.txt', oldPath: 'big.txt'})],
+				unified
+			)
+		).toEqual(['━━ logo.png', '━━ big.txt']);
+		// Expanded, the big file's lines are the change, not its header.
+		expect(starts([file([big])], {...unified, expanded: true})).toEqual([
+			'+line 0'
+		]);
+	});
+
+	it('leaves the headers of files with changed lines unmarked', () => {
+		expect(starts([file([greeting])], unified)).toEqual([
+			"-    console.log('Hello');"
+		]);
 	});
 });
 
