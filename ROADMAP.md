@@ -144,6 +144,13 @@ Decisions made while building it:
 - Configurable key bindings, `.mailmap` support, optional mouse scrolling and clicking.
 - Copy the selected hash to the clipboard (OSC 52, which also works over SSH).
 
+Decisions made before building it:
+
+- **Key bindings live in one table**, `BINDINGS` in `packages/tui/src/keys.ts` (refactor before Phase 6, so features stop colliding in `App.tsx`). Each entry has its key names, a help line, what it does in the list and in the detail pane (the README's two columns; a pane left out is one where the key does nothing), and a handler that gets a `KeyContext` of state and setters from `App`. The help screen is built from the table, and `test/keys.test.ts` fails when the README's key table differs from it row for row. Adding a key means an entry in `keys.ts` and a row in the README; `App.tsx` changes only if the handler needs state the context does not carry yet.
+- **Key names are what is matched**: a character, `Space`, `Ctrl+<letter>`, or `↓ ↑ PgDn PgUp Home End Enter Tab Esc`. An unknown name throws when the module loads. Configurable bindings can therefore read the same names from a config file and pass a new table to `lookup()`.
+- **Ctrl+<letter> wins over the plain letter**, whatever the table order. Before the table, Ctrl+F opened the filter form (Ink reports it as `f` with Ctrl held, and `f` was checked first), although the help and README said it paged down; it now pages down. That is the only change of behaviour. Other Ctrl+<letter> keys with no binding of their own still act as the letter (Ctrl+K moves up), as before; a stricter rule can come with configurable bindings.
+- **Left outside the table**: the dialogs (ref picker, filter form, search line, help screen), which own the keyboard while open and have their own few keys; the status bar's short hints, which pick a handful of keys per pane rather than list them all; and Ctrl+C, which Ink handles before the app sees it (its entry is there for the help and README).
+
 ### Phase 8: Release (S)
 
 - Publish to npm so `npx gitdiff` works.

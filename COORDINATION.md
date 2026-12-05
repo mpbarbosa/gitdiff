@@ -29,14 +29,14 @@ Then:
 
 Every feature so far has changed these files. Two branches that are open at the same time will conflict here:
 
-| File                                | Why everything touches it                         |
-| ----------------------------------- | ------------------------------------------------- |
-| `packages/tui/src/App.tsx`          | Key bindings, state and layout of the whole view. |
-| `packages/tui/src/components.tsx`   | Help overlay and status line list every key.      |
-| `packages/core/src/index.ts`        | Public exports of `core`.                         |
-| `packages/core/src/types.ts`        | Shared types between `core` and `tui`.            |
-| `README.md`, `ROADMAP.md`           | Docs updated with every feature.                  |
-| `package.json`, `package-lock.json` | New dependencies.                                 |
+| File                                | Why everything touches it                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `packages/tui/src/App.tsx`          | State and layout of the whole view.                                                                                |
+| `packages/tui/src/keys.ts`          | Every key is an entry in one table. Entries are independent, so conflicts there are usually two adjacent new rows. |
+| `packages/core/src/index.ts`        | Public exports of `core`.                                                                                          |
+| `packages/core/src/types.ts`        | Shared types between `core` and `tui`.                                                                             |
+| `README.md`, `ROADMAP.md`           | Docs updated with every feature.                                                                                   |
+| `package.json`, `package-lock.json` | New dependencies.                                                                                                  |
 
 Rules for working in parallel:
 
@@ -91,8 +91,7 @@ git worktree remove ../gitdiff.worktrees/<branch> && git branch -d <branch>
 
 ## In progress
 
-| Branch            | Owner | Changes                                                                 |
-| ----------------- | ----- | ----------------------------------------------------------------------- |
-| `whole-file-view` | mpb   | `App.tsx`, `components.tsx`, `diffview.ts` and their tests, `README.md` |
+| Branch | Owner | Changes |
+| ------ | ----- | ------- |
 
 Remove the row when the branch merges.
