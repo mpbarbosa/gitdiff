@@ -28,7 +28,28 @@ export interface DiffView {
 	expanded: boolean;
 }
 
-/** Files with more diff lines than this are collapsed until expanded. */
+/**
+ * Rows where a change starts: the first row of each run of added or deleted lines, and the header
+ * of a file whose change has no lines to show (binary, collapsed, or only renamed). Rows keep their
+ * identity when copied into the detail pane, so the app finds them there with `isChangeStart`.
+ */
+const changeStarts = new WeakSet<Row>();
+
+/** Marks `row` as the start of a change and returns it. */
+function changeStart(row: Row): Row {
+	changeStarts.add(row);
+	return row;
+}
+
+/** Whether a row from `diffRows` is where a change starts, for jumping between changes. */
+export function isChangeStart(row: Row): boolean {
+	return changeStarts.has(row);
+}
+
+/**
+ * Files with more added and deleted lines than this are collapsed until expanded. Unchanged lines
+ * do not count, so showing whole files collapses no more files than showing only the changes.
+ */
 export const LARGE_FILE_LINES = 400;
 
 /** Narrowest terminal that gets side by side: two 80-column halves. */
@@ -283,25 +304,46 @@ function fileHeader(file: FileDiff): Row[] {
 }
 
 const changedLines = (file: FileDiff) =>
-	file.hunks.reduce((sum, h) => sum + h.lines.length, 0);
+	file.hunks.reduce(
+		(sum, h) => sum + h.lines.filter((l) => l.type !== 'context').length,
+		0
+	);
 
 /** The diff of every file, as rows `view.width` wide. */
 export function diffRows(files: readonly FileDiff[], view: DiffView): Row[] {
 	const rows: Row[] = [];
 	for (const file of files) {
-		rows.push(...fileHeader(file));
+		const header = fileHeader(file);
+		rows.push(...header);
 		const size = changedLines(file);
-		if (size > LARGE_FILE_LINES && !view.expanded) {
+		const collapsed = size > LARGE_FILE_LINES && !view.expanded;
+		// No changed lines to jump to: the file itself is the change.
+		if (size === 0 || collapsed) changeStart(header[1]!);
+		if (collapsed) {
 			rows.push([
 				{
-					text: `Large diff collapsed: ${size.toLocaleString('en')} lines. Press e to expand.`,
+					text: `Large diff collapsed: ${size.toLocaleString('en')} changed lines. Press e to expand.`,
 					dimColor: true
 				}
 			]);
 			continue;
 		}
 		const path = file.newPath ?? file.oldPath;
-		for (const hunk of file.hunks) {
+		const total = file.hunks.reduce((sum, h) => sum + h.lines.length, 0);
+		let hunks = file.hunks;
+		if (total > MAX_FILE_LINES) {
+			hunks = file.hunks.flatMap((h) => trimContext(h));
+			const shown = hunks.reduce((sum, h) => sum + h.lines.length, 0);
+			if (shown < total) {
+				rows.push([
+					{
+						text: `Too long to show whole: ${total.toLocaleString('en')} lines. Showing the changes.`,
+						dimColor: true
+					}
+				]);
+			}
+		}
+		for (const hunk of hunks) {
 			rows.push([{text: hunk.header, color: 'cyan'}]);
 			const styled = styleHunk(hunk, path, view.colors);
 			if (view.split) rows.push(...splitRows(hunk, styled, view));
@@ -309,6 +351,67 @@ export function diffRows(files: readonly FileDiff[], view: DiffView): Row[] {
 		}
 	}
 	return rows;
+}
+
+/**
+ * Most lines a file's diff shows, unchanged ones included. Whole files past this keep only the
+ * unchanged lines near their changes, as git shows them by default, so a huge file with a few
+ * changes does not build, colour and hold a row for every line.
+ */
+export const MAX_FILE_LINES = 20_000;
+
+/** Unchanged lines kept around each change when a file is cut down: git's default. */
+const CONTEXT = 3;
+
+/** git's `-start,count` for one side of a hunk header; a count of 1 is left out, as git does. */
+function range(start: number, count: number): string {
+	return count === 1 ? `${start}` : `${start},${count}`;
+}
+
+/**
+ * The hunk cut down to its changes and `context` unchanged lines around each, as git would have
+ * produced it with that much context: one hunk per group of changes, with headers to match.
+ */
+export function trimContext(hunk: Hunk, context = CONTEXT): Hunk[] {
+	const lines = hunk.lines;
+	// Ranges of line indexes to keep, merged where they touch.
+	const keep: [number, number][] = [];
+	for (const [i, line] of lines.entries()) {
+		if (line.type === 'context') continue;
+		const from = Math.max(0, i - context);
+		const to = Math.min(lines.length - 1, i + context);
+		const last = keep.at(-1);
+		if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
+		else keep.push([from, to]);
+	}
+	let oldBefore = 0;
+	let newBefore = 0;
+	let at = 0;
+	return keep.map(([from, to]) => {
+		for (; at < from; at++) {
+			if (lines[at]!.type !== 'add') oldBefore++;
+			if (lines[at]!.type !== 'delete') newBefore++;
+		}
+		const kept = lines.slice(from, to + 1);
+		const oldLines = kept.filter((l) => l.type !== 'add').length;
+		const newLines = kept.filter((l) => l.type !== 'delete').length;
+		// git numbers an empty side by the line before it, as in "@@ -0,0 +1,3 @@", so the
+		// first line of a side is one past its start when that side is empty.
+		const first = (start: number, count: number) => start + (count ? 0 : 1);
+		const oldStart =
+			first(hunk.oldStart, hunk.oldLines) + oldBefore - (oldLines ? 0 : 1);
+		const newStart =
+			first(hunk.newStart, hunk.newLines) + newBefore - (newLines ? 0 : 1);
+		return {
+			header: `@@ -${range(oldStart, oldLines)} +${range(newStart, newLines)} @@`,
+			oldStart,
+			oldLines,
+			newStart,
+			newLines,
+			section: '',
+			lines: kept
+		};
+	});
 }
 
 const NO_NEWLINE: Row = [
@@ -319,7 +422,11 @@ function unifiedRows(hunk: Hunk, styled: Segment[][], view: DiffView): Row[] {
 	const rows: Row[] = [];
 	for (const [i, line] of hunk.lines.entries()) {
 		const style = lineStyle(line.type, view.colors);
-		rows.push([
+		// A run of changed lines starts after a context line or at the top of the hunk.
+		const starts =
+			line.type !== 'context' &&
+			(hunk.lines[i - 1]?.type ?? 'context') === 'context';
+		const row: Row = [
 			{
 				text: MARKER[line.type],
 				...style,
@@ -329,7 +436,8 @@ function unifiedRows(hunk: Hunk, styled: Segment[][], view: DiffView): Row[] {
 			},
 			...styled[i]!,
 			{text: '', fill: true, ...style}
-		]);
+		];
+		rows.push(starts ? changeStart(row) : row);
 		if (line.noNewlineAtEnd) rows.push(NO_NEWLINE);
 	}
 	return rows;
@@ -374,10 +482,14 @@ function splitRows(hunk: Hunk, styled: Segment[][], view: DiffView): Row[] {
 		shown
 			? fitSegments([{text: ' '.repeat(gutter + 1)}, ...NO_NEWLINE], width, {})
 			: [{text: ' '.repeat(width)}];
-	const row = (left: number | undefined, right: number | undefined) => {
+	const row = (
+		left: number | undefined,
+		right: number | undefined,
+		starts = false
+	) => {
 		const old = left === undefined ? undefined : lines[left];
 		const now = right === undefined ? undefined : lines[right];
-		rows.push([
+		const cells: Row = [
 			...half(
 				old,
 				left === undefined ? undefined : styled[left],
@@ -395,7 +507,8 @@ function splitRows(hunk: Hunk, styled: Segment[][], view: DiffView): Row[] {
 				gutter,
 				view
 			)
-		]);
+		];
+		rows.push(starts ? changeStart(cells) : cells);
 		if (old?.noNewlineAtEnd || now?.noNewlineAtEnd) {
 			rows.push([
 				...note(old?.noNewlineAtEnd),
@@ -417,7 +530,7 @@ function splitRows(hunk: Hunk, styled: Segment[][], view: DiffView): Row[] {
 		while (i < lines.length && lines[i]!.type === 'delete') deletes.push(i++);
 		while (i < lines.length && lines[i]!.type === 'add') adds.push(i++);
 		for (let k = 0; k < Math.max(deletes.length, adds.length); k++) {
-			row(deletes[k], adds[k]);
+			row(deletes[k], adds[k], k === 0);
 		}
 	}
 	return rows;

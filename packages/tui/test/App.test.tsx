@@ -502,7 +502,9 @@ describe('App diffs', () => {
 		const {waitFor, press} = await openEdits();
 		await waitFor(
 			(s) =>
-				s.includes('Large diff collapsed: 1,200 lines. Press e to expand.'),
+				s.includes(
+					'Large diff collapsed: 1,200 changed lines. Press e to expand.'
+				),
 			'the collapsed note'
 		);
 		await press('e');
@@ -518,6 +520,78 @@ describe('App diffs', () => {
 			(s) => s.includes('Binary file: 1000 B → 1.5 KiB (+500 B)'),
 			'the binary summary'
 		);
+	});
+
+	it('shows whole files on a, the old file beside the new one', async () => {
+		const {waitFor, press} = await openEdits({size: {columns: 170, rows: 200}});
+		// Only the changes: three lines around them, so src/app.ts starts at line 2.
+		const changes = await waitFor(
+			(s) => s.includes('@@ -2,13 +2,14 @@'),
+			'the changes in src/app.ts'
+		);
+		const firstLine = /^ *1 +import \{join\}.*│ *1 +import \{join\}/m;
+		expect(changes).not.toMatch(firstLine);
+		await press('a');
+		await waitFor((s) => s.includes('Showing whole files'), 'the notice');
+		const whole = await waitFor(
+			(s) => s.includes('@@ -1,14 +1,15 @@'),
+			'the whole of src/app.ts'
+		);
+		// Line 1 of the old file beside line 1 of the new, and the changes still paired.
+		expect(whole).toMatch(firstLine);
+		expect(whole).toMatch(/\d+ -.*Hello.*│ *\d+ \+.*Hi/);
+		await press('j', 'k');
+		await waitFor((s) => s.includes('whole files'), 'the status');
+		await press('a');
+		await waitFor((s) => s.includes('@@ -2,13 +2,14 @@'), 'only the changes');
+	});
+
+	it('jumps to the next and previous change on ] and [', async () => {
+		const {waitFor, press, screen} = await openEdits({
+			size: {columns: 100, rows: 30}
+		});
+		/** The detail pane: the rows under the divider, without the status bar. */
+		const detail = () => {
+			const lines = screen().split('\n');
+			const divider = lines.findIndex((l) => l.startsWith('── '));
+			return lines.slice(divider + 1, -1);
+		};
+		await press(']');
+		const first = await waitFor(
+			(s) => /Change 1 of \d+/.test(s),
+			'the first change'
+		);
+		const total = Number(/Change 1 of (\d+)/.exec(first)![1]);
+		expect(total).toBeGreaterThan(3);
+		// The change sits three rows down, under the lines before it. The first is big.txt,
+		// collapsed, so its header is where the change is.
+		expect(detail()[3]).toMatch(/^━━ big\.txt/);
+		const seen = [detail()[3]];
+		let step = 1;
+		while (true) {
+			await press(']');
+			const s = await waitFor(
+				(t) =>
+					t.includes(`Change ${step + 1} of ${total}`) ||
+					t.includes('No more changes below'),
+				`change ${step + 1}`
+			);
+			if (s.includes('No more changes below')) break;
+			step++;
+			const row = detail()[3]!;
+			expect(row, `change ${step}`).toMatch(/^([-+]|━━ )/);
+			seen.push(row);
+		}
+		// Changes on the last screen cannot reach the top; every other one was visited in order.
+		expect(step).toBeGreaterThan(1);
+		expect(new Set(seen).size).toBe(seen.length);
+		await press('[');
+		await waitFor(
+			(s) => s.includes(`Change ${step - 1} of ${total}`),
+			'the change before'
+		);
+		await press('g', '[');
+		await waitFor((s) => s.includes('No more changes above'), 'the top');
 	});
 
 	it('shows diffs side by side when wide enough, and unified on s', async () => {

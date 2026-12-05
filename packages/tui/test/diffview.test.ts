@@ -4,6 +4,7 @@ import {
 	binarySummary,
 	diffRows,
 	formatSize,
+	isChangeStart,
 	LARGE_FILE_LINES,
 	type DiffView
 } from '../src/diffview.js';
@@ -163,7 +164,7 @@ describe('large diffs', () => {
 	it('are collapsed until expanded', () => {
 		const collapsed = text(diffRows([file([big])], unified), 80);
 		expect(collapsed).toContain(
-			'Large diff collapsed: 401 lines. Press e to expand.'
+			'Large diff collapsed: 401 changed lines. Press e to expand.'
 		);
 		expect(collapsed.join('\n')).not.toContain('line 0');
 		const expanded = text(
@@ -173,12 +174,81 @@ describe('large diffs', () => {
 		expect(expanded).toContain('+line 400');
 	});
 
+	it('count only changed lines, so a whole file with few changes stays open', () => {
+		const whole = hunk([
+			...Array.from({length: LARGE_FILE_LINES * 2}, (_, i) => ` same ${i}`),
+			'-old end',
+			'+new end'
+		]);
+		const rows = text(diffRows([file([whole])], unified), 80).join('\n');
+		expect(rows).not.toContain('Large diff collapsed');
+		expect(rows).toContain('+new end');
+	});
+
 	it('leave the other files alone', () => {
 		const rows = text(
 			diffRows([file([big]), file([greeting], {newPath: 'b.ts'})], unified),
 			80
 		);
 		expect(rows).toContain("+    console.log('Hi');");
+	});
+});
+
+describe('change starts, for jumping between changes', () => {
+	/** The text of every row marked as the start of a change. */
+	const starts = (files: FileDiff[], view: DiffView) =>
+		text(
+			diffRows(files, view).filter((row) => isChangeStart(row)),
+			view.width
+		);
+	const twoChanges = hunk([' a', '-b', '+B', '+extra', ' c', ' d', '+e', ' f']);
+
+	it('marks the first row of each run of changed lines, unified', () => {
+		expect(starts([file([twoChanges])], unified)).toEqual(['-b', '+e']);
+	});
+
+	it('marks the same runs side by side', () => {
+		const view: DiffView = {...unified, width: 161, split: true};
+		const marked = starts([file([twoChanges])], view).map((line) =>
+			line.split('│').map((h) => h.trim())
+		);
+		expect(marked).toEqual([
+			['2 -b', '2 +B'],
+			['', '6 +e']
+		]);
+	});
+
+	it('marks a run at the top of a hunk, and each hunk', () => {
+		const top = hunk(['-gone', ' kept'], 1, 1);
+		const later = hunk([' x', '+y'], 40, 39);
+		expect(starts([file([top, later])], unified)).toEqual(['-gone', '+y']);
+	});
+
+	it('marks the header of a file with no lines to show', () => {
+		const binary = file([], {
+			binary: true,
+			newPath: 'logo.png',
+			oldPath: 'logo.png'
+		});
+		const big = hunk(
+			Array.from({length: LARGE_FILE_LINES + 1}, (_, i) => `+line ${i}`)
+		);
+		expect(
+			starts(
+				[binary, file([big], {newPath: 'big.txt', oldPath: 'big.txt'})],
+				unified
+			)
+		).toEqual(['━━ logo.png', '━━ big.txt']);
+		// Expanded, the big file's lines are the change, not its header.
+		expect(starts([file([big])], {...unified, expanded: true})).toEqual([
+			'+line 0'
+		]);
+	});
+
+	it('leaves the headers of files with changed lines unmarked', () => {
+		expect(starts([file([greeting])], unified)).toEqual([
+			"-    console.log('Hello');"
+		]);
 	});
 });
 
