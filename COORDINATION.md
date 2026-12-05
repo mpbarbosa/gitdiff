@@ -91,8 +91,8 @@ git worktree remove ../gitdiff.worktrees/<branch> && git branch -d <branch>
 
 ## In progress
 
-| Branch            | Owner | Changes                                                                 |
-| ----------------- | ----- | ----------------------------------------------------------------------- |
-| `whole-file-view` | mpb   | `App.tsx`, `components.tsx`, `diffview.ts` and their tests, `README.md` |
+| Branch                  | Owner | Changes                                                                                      |
+| ----------------------- | ----- | -------------------------------------------------------------------------------------------- |
+| `refactor-key-bindings` | mpb   | New `keys.ts` and its test; `App.tsx`, `components.tsx`, `README.md` key table, `ROADMAP.md` |
 
 Remove the row when the branch merges.
