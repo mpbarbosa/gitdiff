@@ -55,6 +55,17 @@ export class InvalidQueryError extends GitError {
 	override name = 'InvalidQueryError';
 }
 
+/** Two commits compared from their merge base (`A...B`) have no common ancestor. */
+export class NoMergeBaseError extends GitError {
+	override name = 'NoMergeBaseError';
+	constructor(
+		readonly from: string,
+		readonly to: string
+	) {
+		super(`${from} and ${to} have no common ancestor`);
+	}
+}
+
 /** A value passed where a full commit hash was required. */
 export class InvalidHashError extends GitError {
 	override name = 'InvalidHashError';

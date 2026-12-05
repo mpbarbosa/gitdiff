@@ -17,7 +17,8 @@ export const FIXTURE_NAMES = [
 	'hostile',
 	'detached',
 	'shallow',
-	'tangled'
+	'tangled',
+	'diffs'
 ] as const;
 
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
@@ -312,6 +313,82 @@ const builders: Record<
 		repo.merge(['old'], 'Merge old');
 		repo.merge(['--allow-unrelated-histories', 'docs'], 'Merge docs');
 		repo.write('a.txt', '5\n').commit('A5');
+	},
+
+	/**
+	 * What diff display has to get right: a one-word edit, a re-indented block, a rewritten line, a
+	 * whitespace-only change, a copy, a binary that changes size, a very large change, source in a
+	 * few languages, and a side branch to compare against.
+	 */
+	diffs(dir) {
+		const repo = FixtureRepo.init(dir);
+		const app = (body: string, greeting = 'Hello') =>
+			[
+				"import {join} from 'node:path';",
+				'',
+				'/** Greets someone by name. */',
+				'export function greet(name: string): string {',
+				`	return \`${greeting}, \${name}!\`;`,
+				'}',
+				'',
+				'export function paths(root: string): string[] {',
+				body,
+				'}',
+				''
+			].join('\n');
+		const loop = [
+			"	const out = ['a', 'b'].map((p) => join(root, p));",
+			'	if (out.length > 1) {',
+			"		console.log('many');",
+			'	}',
+			'	return out;'
+		];
+		repo
+			.write('src/app.ts', app(loop.join('\n')))
+			.write(
+				'tools/build.py',
+				'def build(target):\n    return target.upper()\n'
+			)
+			.write('config.json', '{\n  "name": "demo",\n  "debug": false\n}\n')
+			.write('data/blob.bin', binaryBlob(7, 1000))
+			.write('big.txt', lines('row', 600))
+			.commit('Add sources');
+		const base = repo.git('rev-parse', 'HEAD');
+
+		// One word edited, a block re-indented, a line rewritten; a whitespace-only change in
+		// build.py; a copy of app.ts (copies are found from files changed in the same commit); a
+		// bigger binary; and every line of big.txt changed.
+		const edited = [
+			loop[0]!,
+			'	if (out.length > 1)',
+			'	{',
+			"		console.log('many');",
+			'	}',
+			'	throw new Error(`no paths under ${root}`);'
+		];
+		repo
+			.write('src/app.ts', app(edited.join('\n'), 'Hi'))
+			.write('src/app-copy.ts', app(loop.join('\n')))
+			.write(
+				'tools/build.py',
+				'def build(target):\n\treturn target.upper()   \n'
+			)
+			.write('data/blob.bin', binaryBlob(8, 1500))
+			.write('big.txt', lines('changed row', 600))
+			.commit('Edit words, whitespace and a binary');
+		repo.move('config.json', 'settings.json');
+		repo
+			.write('settings.json', '{\n  "name": "demo",\n  "debug": true\n}\n')
+			.commit('Rename the config');
+
+		repo.switch('--create', 'topic', base);
+		repo
+			.write(
+				'tools/build.py',
+				'def build(target):\n    return target.lower()\n'
+			)
+			.commit('Topic: lower case');
+		repo.switch('main');
 	},
 
 	/** Renames (exact and with edits), binary files, a deletion and a mode change. */

@@ -4,12 +4,14 @@
 import type {
 	Commit,
 	CommitDetails,
+	Comparison,
 	FileChange,
 	FileDiff,
 	FileStatus,
 	Head,
 	Ref
 } from '@gitdiff/core';
+import {diffRows, type DiffView} from './diffview.js';
 import {absoluteDate, relativeDate, shortHash} from './format.js';
 import {displayWidth, expandTabs, type Row, type Segment} from './text.js';
 
@@ -158,43 +160,14 @@ function fileRow(change: FileChange): Row {
 	];
 }
 
-function diffFileHeader(file: FileDiff): Row[] {
-	const path =
-		file.status === 'renamed' || file.status === 'copied'
-			? `${file.oldPath} → ${file.newPath}`
-			: (file.newPath ?? file.oldPath ?? '');
-	const [, color] = STATUS_STYLE[file.status];
-	const notes: string[] = [];
-	if (file.status === 'added') notes.push('new file');
-	if (file.status === 'deleted') notes.push('deleted');
-	if (file.similarity !== undefined && file.status !== 'modified') {
-		notes.push(`${file.similarity}% similar`);
-	}
-	if (file.oldMode && file.newMode && file.oldMode !== file.newMode) {
-		notes.push(`mode ${file.oldMode} → ${file.newMode}`);
-	}
-	const rows: Row[] = [
-		[],
-		[
-			{text: '━━ ', color},
-			{text: path, bold: true},
-			...(notes.length
-				? [{text: `  (${notes.join(', ')})`, dimColor: true}]
-				: [])
-		]
-	];
-	if (file.binary)
-		rows.push([{text: 'Binary file, contents not shown', dimColor: true}]);
-	return rows;
-}
-
 /** The detail pane: metadata, message, file list and the diff of every file. */
 export function detailRows(
 	details: CommitDetails,
 	diff: readonly FileDiff[],
 	refs: readonly Ref[],
 	head: Head | null,
-	now: number
+	now: number,
+	view: DiffView
 ): Row[] {
 	const rows: Row[] = [];
 	const label = (text: string): Segment => ({
@@ -233,42 +206,69 @@ export function detailRows(
 	}
 	rows.push([]);
 
-	const additions = details.files.reduce(
-		(sum, f) => sum + (f.additions ?? 0),
-		0
-	);
-	const deletions = details.files.reduce(
-		(sum, f) => sum + (f.deletions ?? 0),
-		0
-	);
-	const count = details.files.length;
-	rows.push([
-		{text: `${count} file${count === 1 ? '' : 's'} changed  `, bold: true},
-		{text: `+${additions}`, color: 'green'},
-		{text: ' '},
-		{text: `-${deletions}`, color: 'red'},
-		...(details.parents.length > 1
-			? [{text: '  (compared with the first parent)', dimColor: true}]
-			: [])
-	]);
-	for (const change of details.files) rows.push(fileRow(change));
+	rows.push(...fileSummary(details.files, details.parents.length > 1));
+	rows.push(...diffRows(diff, view));
+	return rows;
+}
 
-	for (const file of diff) {
-		rows.push(...diffFileHeader(file));
-		for (const hunk of file.hunks) {
-			rows.push([{text: hunk.header, color: 'cyan'}]);
-			for (const line of hunk.lines) {
-				const content = expandTabs(line.content);
-				if (line.type === 'add')
-					rows.push([{text: `+${content}`, color: 'green'}]);
-				else if (line.type === 'delete')
-					rows.push([{text: `-${content}`, color: 'red'}]);
-				else rows.push([{text: ` ${content}`}]);
-				if (line.noNewlineAtEnd) {
-					rows.push([{text: '\\ No newline at end of file', dimColor: true}]);
-				}
-			}
+/** The number of files and lines changed, then one row per file. */
+function fileSummary(files: readonly FileChange[], merge: boolean): Row[] {
+	const additions = files.reduce((sum, f) => sum + (f.additions ?? 0), 0);
+	const deletions = files.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
+	const count = files.length;
+	return [
+		[
+			{text: `${count} file${count === 1 ? '' : 's'} changed  `, bold: true},
+			{text: `+${additions}`, color: 'green'},
+			{text: ' '},
+			{text: `-${deletions}`, color: 'red'},
+			...(merge
+				? [{text: '  (compared with the first parent)', dimColor: true}]
+				: [])
+		],
+		...files.map(fileRow)
+	];
+}
+
+/** The detail pane while comparing two commits: what they are, then the files and the diff. */
+export function comparisonRows(
+	comparison: Comparison,
+	from: Commit | null,
+	to: Commit | null,
+	mergeBase: boolean,
+	view: DiffView
+): Row[] {
+	const label = (text: string): Segment => ({
+		text: text.padEnd(11),
+		dimColor: true
+	});
+	const commitLine = (hash: string, commit: Commit | null): Row => [
+		{text: shortHash(hash), color: 'yellow'},
+		...(commit ? [{text: ` ${commit.subject}`}] : [])
+	];
+	const rows: Row[] = [
+		[{text: 'Comparing two commits', bold: true}],
+		[
+			label(mergeBase ? 'From base' : 'From'),
+			...commitLine(comparison.base, from)
+		],
+		[label('To'), ...commitLine(comparison.target, to)]
+	];
+	rows.push([
+		{
+			text: mergeBase
+				? 'Changes since the two histories split (A...B). Press . to compare directly.'
+				: 'Direct comparison (A..B). Press . to compare from the merge base.',
+			dimColor: true
 		}
+	]);
+	rows.push([{text: 'Press m to go back to single commits.', dimColor: true}]);
+	rows.push([]);
+	if (!comparison.files.length) {
+		rows.push([{text: 'No differences.'}]);
+		return rows;
 	}
+	rows.push(...fileSummary(comparison.files, false));
+	rows.push(...diffRows(comparison.diff, view));
 	return rows;
 }

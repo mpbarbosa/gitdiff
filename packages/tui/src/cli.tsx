@@ -51,7 +51,12 @@ async function main(): Promise<void> {
 
 	const charset = command.ascii ? 'ascii' : detectCharset();
 	const instance = render(
-		<App repo={repo} initialQuery={command.query} charset={charset} />,
+		<App
+			repo={repo}
+			initialQuery={command.query}
+			charset={charset}
+			{...(command.compare ? {initialCompare: command.compare} : {})}
+		/>,
 		{
 			// Both ends are terminals (checked above). Without this, Ink turns interactive mode off
 			// whenever CI=true is set, and draws nothing until exit.

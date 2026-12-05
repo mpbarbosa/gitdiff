@@ -240,7 +240,12 @@ export function parseUnifiedDiff(patch: string): FileDiff[] {
 			file.binary = true;
 		} else if (line.startsWith('index ')) {
 			// "index <old>..<new> <mode>": the mode is the same on both sides.
-			const mode = line.split(' ')[2];
+			const [, blobs, mode] = line.split(' ');
+			const [oldBlob, newBlob] = blobs?.split('..') ?? [];
+			if (oldBlob && newBlob) {
+				file.oldBlob = oldBlob;
+				file.newBlob = newBlob;
+			}
 			if (mode) {
 				file.oldMode ??= mode;
 				file.newMode ??= mode;

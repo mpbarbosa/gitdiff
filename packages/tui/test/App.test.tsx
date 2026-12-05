@@ -217,6 +217,7 @@ describe('App: choosing and filtering commits', () => {
 			listCommits: (options) => real.listCommits(options),
 			getCommit: (hash) => real.getCommit(hash),
 			getDiff: (hash, path) => real.getDiff(hash, path),
+			compare: (from, to, options) => real.compare(from, to, options),
 			listRefs: () => new Promise<never>(() => undefined)
 		};
 		const {waitFor, press} = await start('linear', {repo});
@@ -459,5 +460,129 @@ describe('App: the commit graph', () => {
 		expect(rows.at(-1)).toContain('A4');
 		expect(rows.at(-1)).not.toMatch(/[│╮╭]/);
 		expect(rowOf(text, 'Y2: merge X1')).not.toMatch(/[╮┬]/);
+	});
+});
+
+describe('App diffs', () => {
+	const tall = {columns: 100, rows: 90};
+
+	/** Opens "Edit words, whitespace and a binary", the second commit on main. */
+	async function openEdits(props: Partial<AppProps> = {}) {
+		const app = await start('diffs', {size: tall, ...props});
+		await app.waitFor((s) => s.includes('Rename the config'), 'the list');
+		await app.press('j');
+		await app.waitFor((s) => s.includes('src/app.ts'), 'the diff');
+		return app;
+	}
+
+	it('ignores whitespace changes on w, and shows them again', async () => {
+		const {waitFor, press} = await openEdits();
+		await waitFor((s) => s.includes('-    return target.upper()'), 'build.py');
+		await press('w');
+		await waitFor(
+			(s) => s.includes('Ignoring whitespace changes'),
+			'the notice'
+		);
+		const text = await waitFor(
+			(s) => s.includes('src/app.ts') && !s.includes('tools/build.py'),
+			'the commit without build.py, whose only change was whitespace'
+		);
+		// The rest of the commit is still there.
+		expect(text).toContain('+    throw new Error(`no paths under ${root}`);');
+		await press('j', 'k');
+		await waitFor((s) => s.includes('ignoring whitespace'), 'the status');
+		await press('w');
+		await waitFor(
+			(s) => s.includes('-    return target.upper()'),
+			'build.py again'
+		);
+	});
+
+	it('collapses a large diff until e', async () => {
+		const {waitFor, press} = await openEdits();
+		await waitFor(
+			(s) =>
+				s.includes('Large diff collapsed: 1,200 lines. Press e to expand.'),
+			'the collapsed note'
+		);
+		await press('e');
+		await waitFor(
+			(s) => s.includes('-row line 1') && !s.includes('Large diff collapsed'),
+			'big.txt in full'
+		);
+	});
+
+	it('summarises the binary file by size', async () => {
+		const {waitFor} = await openEdits();
+		await waitFor(
+			(s) => s.includes('Binary file: 1000 B → 1.5 KiB (+500 B)'),
+			'the binary summary'
+		);
+	});
+
+	it('shows diffs side by side when wide enough, and unified on s', async () => {
+		const {waitFor, press} = await openEdits({size: {columns: 170, rows: 90}});
+		await waitFor((s) => /\d+ -.*Hello.*│ *\d+ \+.*Hi/.test(s), 'side by side');
+		await press('s');
+		await waitFor((s) => s.includes('Unified diff'), 'the notice');
+		await waitFor((s) => /^\+.*Hi, /m.test(s), 'the unified diff');
+	});
+
+	it('explains why it stays unified when the terminal is narrow', async () => {
+		const {waitFor, press} = await openEdits();
+		await press('s', 's');
+		await waitFor(
+			(s) => s.includes('Side by side needs 160 columns; showing unified'),
+			'the notice'
+		);
+	});
+
+	it('compares two commits with m, from the merge base with .', async () => {
+		const {waitFor, press} = await start('diffs', {size: tall});
+		await waitFor((s) => s.includes('Rename the config'), 'the list');
+		const head = git('diffs', 'rev-parse', '--short=7', 'HEAD');
+		const root = git('diffs', 'rev-parse', '--short=7', 'HEAD~2');
+		await press('m');
+		await waitFor((s) => s.includes('Comparing from'), 'the notice');
+		await press('j', 'j');
+		let text = await waitFor(
+			(s) =>
+				s.includes('Comparing two commits') && s.includes(`To         ${root}`),
+			'the comparison'
+		);
+		expect(text).toContain(`From       ${head} Rename the config`);
+		expect(text).toContain(`comparing ${head}..${root}`);
+		// From HEAD back to the root, settings.json goes back to config.json.
+		expect(text).toContain('settings.json → config.json');
+		await press('.');
+		text = await waitFor(
+			(s) => s.includes('From base'),
+			'the merge-base comparison'
+		);
+		// The root is an ancestor of HEAD, so it is the merge base and nothing changed since.
+		expect(text).toContain('No differences.');
+		await press('m');
+		await waitFor((s) => s.includes('Back to single commits'), 'the notice');
+		await waitFor(
+			(s) => !s.includes('Comparing two commits'),
+			'a single commit'
+		);
+	});
+
+	it('starts on a comparison of two refs', async () => {
+		const {waitFor} = await start('diffs', {
+			size: tall,
+			// As --compare main...topic asks: the list shows the commits on either side.
+			initialQuery: {revisions: ['main...topic']},
+			initialCompare: {from: 'main', to: 'topic', mergeBase: true}
+		});
+		const text = await waitFor(
+			(s) =>
+				s.includes('Comparing two commits') && s.includes('target.lower()'),
+			'the comparison'
+		);
+		expect(text).toContain('Topic: lower case');
+		expect(text).toContain('comparing main...topic');
+		expect(text).not.toContain('settings.json');
 	});
 });

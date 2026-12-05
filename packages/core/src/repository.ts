@@ -16,13 +16,22 @@ import {
 	InvalidQueryError,
 	GitError,
 	InvalidHashError,
+	NoMergeBaseError,
 	NotARepositoryError,
 	UnknownRevisionError
 } from './errors.js';
 import {decode, ensureGitVersion, Git} from './git.js';
 import {logArgs, type LogQuery} from './log.js';
 import {parseRefs, REF_FORMAT} from './refs.js';
-import type {Commit, CommitDetails, FileDiff, Head, RefList} from './types.js';
+import type {
+	Commit,
+	CommitDetails,
+	Comparison,
+	FileChange,
+	FileDiff,
+	Head,
+	RefList
+} from './types.js';
 
 export interface OpenOptions {
 	/** The git executable to run. Default "git". */
@@ -45,6 +54,16 @@ export interface ListCommitsOptions extends LogQuery {
 export interface DiffOptions {
 	/** Only diff these files. Pass both paths of a rename to keep it paired. */
 	paths?: readonly string[];
+	/** Ignore changes in whitespace, like `git diff -w`. */
+	ignoreWhitespace?: boolean;
+}
+
+export interface CompareOptions extends DiffOptions {
+	/**
+	 * Compare from the merge base of the two revisions, like `git diff A...B`: what `to` changed
+	 * since it split from `from`. Default: compare the two directly, like `git diff A B`.
+	 */
+	mergeBase?: boolean;
 }
 
 const FULL_HASH = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
@@ -65,11 +84,31 @@ function assertCount(name: string, value: number | undefined): void {
 const DIFF_TREE = [
 	'diff-tree',
 	'-r',
+	// Renames, and copies from files changed in the same diff, as `git diff -M -C` finds them.
 	'-M',
+	'-C',
 	'--no-color',
 	'--no-ext-diff',
 	'--no-textconv'
 ];
+
+/** The revision and option part of a diff-tree call: `from` null means a root commit. */
+function diffArgs(
+	from: string | null,
+	to: string,
+	options: DiffOptions
+): string[] {
+	// Options must come before --end-of-options; everything after it is a revision.
+	return [
+		'--no-commit-id',
+		...(options.ignoreWhitespace ? ['--ignore-all-space'] : []),
+		...(from ? [] : ['--root']),
+		'--end-of-options',
+		...(from ? [from, to] : [to]),
+		'--',
+		...(options.paths ?? [])
+	];
+}
 
 /**
  * Opens the repository containing `path` (default: the current directory). Fails with
@@ -182,8 +221,15 @@ export class Repository {
 		return {head, refs: parseRefs(refs)};
 	}
 
-	/** Metadata, full message and changed files of one commit, given its full hash. */
-	async getCommit(hash: string): Promise<CommitDetails> {
+	/**
+	 * Metadata, full message and changed files of one commit, given its full hash. With
+	 * `ignoreWhitespace`, files whose only changes are whitespace are still listed, with no lines
+	 * added or deleted, as `git diff -w --numstat` counts them.
+	 */
+	async getCommit(
+		hash: string,
+		options: DiffOptions = {}
+	): Promise<CommitDetails> {
 		assertHash(hash);
 		let output: Buffer;
 		try {
@@ -201,15 +247,10 @@ export class Repository {
 		}
 		const details = parseCommitDetails(output);
 		this.parents.set(hash, details.parents);
-		const files = parseFileChanges(
-			await this.git.run([
-				...DIFF_TREE,
-				'-z',
-				'--raw',
-				'--numstat',
-				'--no-abbrev',
-				...this.diffRange(hash, details.parents)
-			])
+		const files = await this.fileChanges(
+			details.parents[0] ?? null,
+			hash,
+			options
 		);
 		return {...details, files};
 	}
@@ -221,33 +262,105 @@ export class Repository {
 	async getDiff(hash: string, options: DiffOptions = {}): Promise<FileDiff[]> {
 		assertHash(hash);
 		const parents = await this.parentsOf(hash);
-		const patch = await this.git.run([
-			...DIFF_TREE,
-			'-p',
-			'--src-prefix=a/',
-			'--dst-prefix=b/',
-			...this.diffRange(hash, parents, options.paths)
-		]);
-		return parseUnifiedDiff(decode(patch));
+		return this.patch(parents[0] ?? null, hash, options);
 	}
 
-	private diffRange(
-		hash: string,
-		parents: string[],
-		paths: readonly string[] = []
-	): string[] {
-		// Options must come before --end-of-options; everything after it is a revision.
-		const [options, commits] = parents[0]
-			? [[], [parents[0], hash]]
-			: [['--root'], [hash]];
-		return [
-			'--no-commit-id',
-			...options,
+	/**
+	 * Compares two revisions (branches, tags, hashes, anything `git rev-parse` resolves to a
+	 * commit), like `git diff from to`, or `git diff from...to` with `mergeBase`. Fails with
+	 * UnknownRevisionError, or NoMergeBaseError when `mergeBase` is set and there is none.
+	 */
+	async compare(
+		from: string,
+		to: string,
+		options: CompareOptions = {}
+	): Promise<Comparison> {
+		const [a, b] = await Promise.all([this.resolve(from), this.resolve(to)]);
+		let base = a;
+		if (options.mergeBase) {
+			const result = await this.git.tryRun([
+				'merge-base',
+				'--end-of-options',
+				a,
+				b
+			]);
+			if (result.exitCode !== 0) throw new NoMergeBaseError(from, to);
+			base = decode(result.stdout).trim();
+		}
+		const [files, diff] = await Promise.all([
+			this.fileChanges(base, b, options),
+			this.patch(base, b, options)
+		]);
+		return {base, target: b, files, diff};
+	}
+
+	/** The full hash of the commit a revision names. */
+	private async resolve(revision: string): Promise<string> {
+		const result = await this.git.tryRun([
+			'rev-parse',
+			'--verify',
+			'--quiet',
 			'--end-of-options',
-			...commits,
-			'--',
-			...paths
-		];
+			`${revision}^{commit}`
+		]);
+		if (result.exitCode !== 0) throw new UnknownRevisionError(revision);
+		return decode(result.stdout).trim();
+	}
+
+	private async fileChanges(
+		from: string | null,
+		to: string,
+		options: DiffOptions
+	): Promise<FileChange[]> {
+		return parseFileChanges(
+			await this.git.run([
+				...DIFF_TREE,
+				'-z',
+				'--raw',
+				'--numstat',
+				'--no-abbrev',
+				...diffArgs(from, to, options)
+			])
+		);
+	}
+
+	private async patch(
+		from: string | null,
+		to: string,
+		options: DiffOptions
+	): Promise<FileDiff[]> {
+		const output = await this.git.run([
+			...DIFF_TREE,
+			'-p',
+			'--full-index',
+			'--src-prefix=a/',
+			'--dst-prefix=b/',
+			...diffArgs(from, to, options)
+		]);
+		const files = parseUnifiedDiff(decode(output));
+		await Promise.all(
+			files
+				.filter((file) => file.binary)
+				.map(async (file) => {
+					[file.oldSize, file.newSize] = await Promise.all([
+						this.blobSize(file.oldBlob),
+						this.blobSize(file.newBlob)
+					]);
+				})
+		);
+		return files;
+	}
+
+	/** Size in bytes of a blob, or null when that side of the diff has no file. */
+	private async blobSize(blob: string | undefined): Promise<number | null> {
+		if (!blob || /^0+$/.test(blob)) return null;
+		const output = await this.git.run([
+			'cat-file',
+			'-s',
+			'--end-of-options',
+			blob
+		]);
+		return Number(decode(output).trim());
 	}
 
 	private async parentsOf(hash: string): Promise<string[]> {
