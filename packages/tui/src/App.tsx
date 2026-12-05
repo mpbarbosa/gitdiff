@@ -5,7 +5,7 @@ import {
 	type LogQuery
 } from '@gitdiff/core';
 import chalk from 'chalk';
-import {Box, useApp, useInput, useWindowSize, type Key} from 'ink';
+import {Box, useApp, useInput, useWindowSize} from 'ink';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {HelpScreen, RowView, RowWindow} from './components.js';
 import {FilterForm, RefPicker} from './dialogs.js';
@@ -15,9 +15,10 @@ import {
 	type ColorMode,
 	type DiffView
 } from './diffview.js';
+import {bindingFor, type Dialog, type KeyContext, type Pane} from './keys.js';
 import {graphSegments, usedColumns, type Charset} from './graph.js';
 import {editLine} from './input.js';
-import {describeQuery, withoutFilters, withRevisions} from './query.js';
+import {describeQuery, withRevisions} from './query.js';
 import {findMatch} from './search.js';
 import {shortHash} from './format.js';
 import {
@@ -60,16 +61,12 @@ export interface Compare {
 	mergeBase: boolean;
 }
 
-type Focus = 'list' | 'detail';
 /** What has the keyboard besides the two panes. */
-type Mode = 'none' | 'help' | 'refs' | 'filters' | 'search';
+type Mode = 'none' | Dialog;
 
 /** The graph gets about a tenth of the width, within these bounds, in columns of two cells. */
 const GRAPH_MIN_COLUMNS = 3;
 const GRAPH_MAX_COLUMNS = 12;
-
-/** Rows kept above a change jumped to with ] or [, so the lines before it show. */
-const CHANGE_MARGIN = 3;
 
 /** Smallest terminal the layout works in. */
 const MIN_ROWS = 8;
@@ -84,21 +81,6 @@ function describeError(error: unknown): string {
 		return 'This repository has no commits yet.';
 	if (error instanceof GitError) return error.message;
 	return `Unexpected error: ${error instanceof Error ? error.message : String(error)}`;
-}
-
-/** Which movement a key asks for, if any. */
-function movement(
-	input: string,
-	key: Key,
-	page: number
-): number | 'top' | 'bottom' | null {
-	if (input === 'j' || key.downArrow) return 1;
-	if (input === 'k' || key.upArrow) return -1;
-	if (key.pageDown || (key.ctrl && input === 'f') || input === ' ') return page;
-	if (key.pageUp || (key.ctrl && input === 'b')) return -page;
-	if (input === 'g' || key.home) return 'top';
-	if (input === 'G' || key.end) return 'bottom';
-	return null;
 }
 
 export function App({
@@ -125,7 +107,7 @@ export function App({
 	const log = useCommitLog(repo, query, pages);
 	const refs = useRefs(repo);
 	const [selected, setSelected] = useState(0);
-	const [focus, setFocus] = useState<Focus>('list');
+	const [focus, setFocus] = useState<Pane>('list');
 	const [mode, setMode] = useState<Mode>('none');
 	const [searchInput, setSearchInput] = useState('');
 	const [searchTerm, setSearchTerm] = useState('');
@@ -280,151 +262,45 @@ export function App({
 				}
 				return;
 			}
-			if (input === '?') return setMode('help');
-			if (input === 'r') return setMode('refs');
-			if (input === 'f') return setMode('filters');
-			if (input === 'F') {
-				if (hasFilters(query) || query.ignoreCase || query.follow) {
-					changeQuery(withoutFilters(query));
-				}
-				return;
-			}
-			if (input === '/') {
-				setSearchInput('');
-				return setMode('search');
-			}
-			if (input === 'p') {
-				changeQuery({...query, firstParent: !query.firstParent});
-				return setNotice(
-					query.firstParent
-						? 'Showing every parent'
-						: 'Showing first parents only'
-				);
-			}
-			if (input === 'o') {
-				const order = query.order === 'date' ? 'topo' : 'date';
-				changeQuery({...query, order});
-				return setNotice(
-					order === 'date'
-						? 'Date order: commits by commit date'
-						: 'Topological order: each branch kept together'
-				);
-			}
-			if (input === 'w') {
-				setIgnoreWhitespace(!ignoreWhitespace);
-				return setNotice(
-					ignoreWhitespace
-						? 'Showing whitespace changes'
-						: 'Ignoring whitespace changes'
-				);
-			}
-			if (input === 's') {
-				setPreferSplit(!preferSplit);
-				if (!preferSplit && columns < SPLIT_MIN_WIDTH) {
-					return setNotice(
-						`Side by side needs ${SPLIT_MIN_WIDTH} columns; showing unified`
-					);
-				}
-				return setNotice(preferSplit ? 'Unified diff' : 'Side by side');
-			}
-			if (input === ']' || input === '[') {
-				if (!changes.length) return setNotice('No changes to jump to');
-				const offset = clamp(detailOffset, 0, lastDetailOffset);
-				const top = (row: number) =>
-					clamp(row - CHANGE_MARGIN, 0, lastDetailOffset);
-				const index =
-					input === ']'
-						? changes.findIndex((row) => top(row) > offset)
-						: changes.findLastIndex((row) => top(row) < offset);
-				if (index === -1) {
-					return setNotice(
-						input === ']' ? 'No more changes below' : 'No more changes above'
-					);
-				}
-				setFocus('detail');
-				setDetailOffset(top(changes[index]!));
-				return setNotice(`Change ${index + 1} of ${changes.length}`);
-			}
-			if (input === 'a') {
-				setWholeFiles(!wholeFiles);
-				return setNotice(
-					wholeFiles
-						? 'Showing only the changes'
-						: 'Showing whole files: every line before and after'
-				);
-			}
-			if (input === 'e') {
-				setExpanded(!expanded);
-				return setNotice(
-					expanded ? 'Collapsing large diffs' : 'Expanding large diffs'
-				);
-			}
-			if (input === 'm') {
-				setDetailOffset(0);
-				if (compare) {
-					setCompare(null);
-					return setNotice('Back to single commits');
-				}
-				if (!commit) return;
-				setCompare({from: commit.hash, to: null, mergeBase: false});
-				return setNotice(
-					`Comparing from ${shortHash(commit.hash)}: select another commit`
-				);
-			}
-			if (input === '.' && compare) {
-				setCompare({...compare, mergeBase: !compare.mergeBase});
-				return setNotice(
-					compare.mergeBase
-						? 'Comparing directly (A..B)'
-						: 'Comparing from the merge base (A...B)'
-				);
-			}
-			if (input === 'R') {
-				changeQuery({...query, hideRemotes: !query.hideRemotes});
-				return setNotice(
-					query.hideRemotes
-						? 'Showing remote branches'
-						: 'Hiding remote branches'
-				);
-			}
-			if ((input === 'n' || input === 'N') && focus === 'list') {
-				if (searchTerm)
-					jumpToMatch(searchTerm, selected, input === 'n' ? 1 : -1);
-				else setNotice('No search yet: press / to search');
-				return;
-			}
-			if (input === 'q' || key.escape) {
-				if (focus === 'detail') setFocus('list');
-				else if (input === 'q') exit();
-				return;
-			}
-			if (key.tab) {
-				setFocus(focus === 'list' ? 'detail' : 'list');
-				return;
-			}
-			if (key.return && focus === 'list' && commit) {
-				setFocus('detail');
-				return;
-			}
-
-			const move = movement(
+			const ctx: KeyContext = {
 				input,
-				key,
-				Math.max(1, (focus === 'list' ? listHeight : detailHeight) - 1)
-			);
-			if (move === null) return;
-			if (focus === 'list') {
-				const last = Math.max(0, log.count - 1);
-				if (move === 'top') setSelected(0);
-				else if (move === 'bottom') {
-					if (log.done) setSelected(last);
-					else setWantEnd(true);
-				} else setSelected(clamp(selected + move, 0, last));
-			} else {
-				if (move === 'top') setDetailOffset(0);
-				else if (move === 'bottom') setDetailOffset(lastDetailOffset);
-				else setDetailOffset(clamp(detailOffset + move, 0, lastDetailOffset));
-			}
+				focus,
+				setFocus,
+				open: (dialog) => {
+					if (dialog === 'search') setSearchInput('');
+					setMode(dialog);
+				},
+				notify: setNotice,
+				exit,
+				query,
+				changeQuery,
+				commit,
+				selected,
+				setSelected,
+				loaded: log.count,
+				allLoaded: log.done,
+				selectLast: () => setWantEnd(true),
+				listHeight,
+				detailOffset,
+				lastDetailOffset,
+				setDetailOffset,
+				detailHeight,
+				changes,
+				columns,
+				ignoreWhitespace,
+				setIgnoreWhitespace,
+				preferSplit,
+				setPreferSplit,
+				wholeFiles,
+				setWholeFiles,
+				expanded,
+				setExpanded,
+				compare,
+				setCompare,
+				searchTerm,
+				findNext: (term, direction) => jumpToMatch(term, selected, direction)
+			};
+			bindingFor(input, key, focus)?.run(ctx);
 		},
 		// The dialogs read the keyboard themselves while they are open.
 		{isActive: mode !== 'refs' && mode !== 'filters'}

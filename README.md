@@ -34,35 +34,34 @@ The list then shows the commits in the range.
 
 The screen shows the commit list on top and the selected commit below: its metadata, message, changed files and diff. Inside it, `r` picks what to show (HEAD, all refs, or one branch, tag or remote), `f` edits the filters, and `/` searches the commits already loaded.
 
-| Key                  | In the commit list              | In the detail pane |
-| -------------------- | ------------------------------- | ------------------ |
-| `j` / `↓`, `k` / `↑` | Next or previous commit         | Scroll a line      |
-| `PgDn` / `Ctrl+F`    | Page down                       | Page down          |
-| `Space`              | Page down                       | Page down          |
-| `PgUp` / `Ctrl+B`    | Page up                         | Page up            |
-| `g` / `Home`         | First commit                    | Top                |
-| `G` / `End`          | Last commit (loads all history) | Bottom             |
-| `Enter`              | Move into the detail pane       |                    |
-| `Tab`                | Switch pane                     | Switch pane        |
-| `/`                  | Search loaded commits           | Search             |
-| `n` / `N`            | Next or previous match          |                    |
-| `r`                  | Pick a ref, or all refs         | Pick a ref         |
-| `f`                  | Edit filters                    | Edit filters       |
-| `F`                  | Clear filters                   | Clear filters      |
-| `p`                  | First parents only, or all      | Same               |
-| `o`                  | Topological or date order       | Same               |
-| `R`                  | Hide or show remote branches    | Same               |
-| `w`                  | Ignore or show whitespace       | Same               |
-| `s`                  | Side by side or unified         | Same               |
-| `]` / `[`            | Next or previous change         | Same               |
-| `a`                  | Whole files or only changes     | Same               |
-| `e`                  | Expand or collapse large diffs  | Same               |
-| `m`                  | Compare from this commit; stop  | Same               |
-| `.`                  | Compare from the merge base     | Same               |
-| `q`                  | Quit                            | Back to the list   |
-| `Esc`                |                                 | Back to the list   |
-| `?`                  | Help                            | Help               |
-| `Ctrl+C`             | Quit                            | Quit               |
+| Key                         | In the commit list              | In the detail pane |
+| --------------------------- | ------------------------------- | ------------------ |
+| `j` / `↓`                   | Next commit                     | Scroll down a line |
+| `k` / `↑`                   | Previous commit                 | Scroll up a line   |
+| `PgDn` / `Ctrl+F` / `Space` | Page down                       | Same               |
+| `PgUp` / `Ctrl+B`           | Page up                         | Same               |
+| `g` / `Home`                | First commit                    | Top                |
+| `G` / `End`                 | Last commit (loads all history) | Bottom             |
+| `Enter`                     | Move into the detail pane       |                    |
+| `/`                         | Search loaded commits           | Search             |
+| `n` / `N`                   | Next or previous match          |                    |
+| `r`                         | Pick a ref, or all refs         | Pick a ref         |
+| `f`                         | Edit filters                    | Same               |
+| `F`                         | Clear filters                   | Same               |
+| `p`                         | First parents only, or all      | Same               |
+| `o`                         | Topological or date order       | Same               |
+| `R`                         | Hide or show remote branches    | Same               |
+| `w`                         | Ignore or show whitespace       | Same               |
+| `s`                         | Side by side or unified         | Same               |
+| `]` / `[`                   | Next or previous change         | Same               |
+| `a`                         | Whole files or only changes     | Same               |
+| `e`                         | Expand or collapse large diffs  | Same               |
+| `m`                         | Compare from this commit; stop  | Same               |
+| `.`                         | Compare from the merge base     | Same               |
+| `Tab`                       | Switch pane                     | Same               |
+| `q` / `Esc`                 | Quit (`q` only)                 | Back to the list   |
+| `Ctrl+C`                    | Quit                            | Same               |
+| `?`                         | Help                            | Same               |
 
 ## Layout
 
@@ -111,6 +110,8 @@ npm run typecheck
 npm run format:check
 npm run build
 ```
+
+Keys are defined in `packages/tui/src/keys.ts`; the help screen is built from it, and a test fails when the key table above differs from it.
 
 `npm run fixtures -- <dir>` builds the fixture repositories into `<dir>` (default `.fixtures/`) so you can inspect them with git. Each one covers a case parsers get wrong:
 
