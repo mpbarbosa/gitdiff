@@ -6,7 +6,14 @@ import type {
 	RefList,
 	Repository
 } from '@gitdiff/core';
-import {refsByCommit, type Ref} from '@gitdiff/core';
+import {
+	drawsGraph,
+	GraphLayout,
+	layoutGraph,
+	refsByCommit,
+	type GraphRow,
+	type Ref
+} from '@gitdiff/core';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 /** The parts of a Repository the UI uses, so tests can substitute their own. */
@@ -18,6 +25,8 @@ export type RepositoryApi = Pick<
 export interface CommitLog {
 	/** Commits loaded so far. The array grows in place; `count` tells React when it changed. */
 	commits: readonly Commit[];
+	/** The graph row of each loaded commit, or null when the query is not drawn as a graph. */
+	graph: readonly GraphRow[] | null;
 	count: number;
 	/** True once git has listed every commit. */
 	done: boolean;
@@ -39,6 +48,9 @@ export const DEFAULT_PAGES: PageSizes = {first: 200, next: 2000};
 interface LogSession {
 	iterator: AsyncGenerator<Commit>;
 	commits: Commit[];
+	layout: GraphLayout | null;
+	graph: GraphRow[] | null;
+	firstParent: boolean;
 	busy: boolean;
 	finished: boolean;
 	error: unknown;
@@ -57,16 +69,22 @@ export function useCommitLog(
 	const key = JSON.stringify(query);
 	// Each query gets its own session, so a page still loading for an old query cannot land in
 	// the new list. `key` stands in for `query`, whose identity changes on every render.
-	const session = useMemo<LogSession>(
-		() => ({
-			iterator: repo.listCommits(query),
+	const session = useMemo<LogSession>(() => {
+		const graph = drawsGraph(query);
+		return {
+			// Rewritten parents keep a path-filtered graph connected (see listCommits).
+			iterator: repo.listCommits({...query, rewriteParents: graph}),
 			commits: [],
+			layout: graph
+				? new GraphLayout({firstParent: Boolean(query.firstParent)})
+				: null,
+			graph: graph ? [] : null,
+			firstParent: Boolean(query.firstParent),
 			busy: false,
 			finished: false,
 			error: null
-		}),
-		[repo, key]
-	);
+		};
+	}, [repo, key]);
 	const [, setVersion] = useState(0);
 	const pageSizes = useRef(pages);
 	pageSizes.current = pages;
@@ -85,7 +103,20 @@ export function useCommitLog(
 						session.finished = true;
 						break;
 					}
-					session.commits.push(result.value);
+					const commit = result.value;
+					session.commits.push(commit);
+					session.graph?.push(
+						session.layout!.push(commit.hash, commit.parents)
+					);
+				}
+				if (session.finished && session.layout?.openLanes) {
+					// Lines still lead to parents that were never listed (outside a range, before
+					// --since): git draws no edge to those, so lay the list out again without them.
+					const shown = new Set(session.commits.map((c) => c.hash));
+					session.graph = layoutGraph(session.commits, {
+						firstParent: session.firstParent,
+						isShown: (hash) => shown.has(hash)
+					});
 				}
 			} catch (e) {
 				session.error = e;
@@ -105,6 +136,7 @@ export function useCommitLog(
 
 	return {
 		commits: session.commits,
+		graph: session.graph,
 		count: session.commits.length,
 		done: session.finished,
 		// Before the first page starts, the list is loading, not empty.

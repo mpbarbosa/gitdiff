@@ -21,6 +21,10 @@ Options:
   -S<string>               Commits that change how often the string occurs
   -G<regex>                Commits whose changed lines match the regex
   --follow                 Follow a single path across renames
+  --first-parent           Follow only the first parent of merges
+  --topo-order             Keep each branch's commits together (the default)
+  --date-order             Order commits by commit date
+  --ascii                  Draw the graph with ASCII instead of box drawing
   -h, --help               Show this help
   -v, --version            Show the version
 
@@ -29,7 +33,7 @@ Press ? inside gitdiff for the keys.`;
 export type Command =
 	| {kind: 'help'}
 	| {kind: 'version'}
-	| {kind: 'view'; path: string; query: LogQuery}
+	| {kind: 'view'; path: string; query: LogQuery; ascii?: boolean}
 	| {kind: 'error'; message: string};
 
 type StringField =
@@ -58,6 +62,7 @@ export function parseArgs(argv: readonly string[]): Command {
 	const revisions: string[] = [];
 	let paths: string[] | null = null;
 	let revisionsOnly = false;
+	let ascii = false;
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]!;
@@ -91,6 +96,18 @@ export function parseArgs(argv: readonly string[]): Command {
 			query.all = true;
 			continue;
 		}
+		if (arg === '--first-parent') {
+			query.firstParent = true;
+			continue;
+		}
+		if (arg === '--topo-order' || arg === '--date-order') {
+			query.order = arg === '--topo-order' ? 'topo' : 'date';
+			continue;
+		}
+		if (arg === '--ascii') {
+			ascii = true;
+			continue;
+		}
 
 		const equals = arg.indexOf('=');
 		const name = equals === -1 ? arg : arg.slice(0, equals);
@@ -117,5 +134,5 @@ export function parseArgs(argv: readonly string[]): Command {
 	if (query.follow && paths?.length !== 1) {
 		return {kind: 'error', message: '--follow needs exactly one path after --'};
 	}
-	return {kind: 'view', path, query};
+	return {kind: 'view', path, query, ...(ascii ? {ascii} : {})};
 }

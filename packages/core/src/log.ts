@@ -11,6 +11,15 @@ export interface LogQuery {
 	revisions?: readonly string[];
 	/** Every ref plus HEAD, like `git log --all`. */
 	all?: boolean;
+	/** With `all`, leave out remote-tracking branches (`--exclude=refs/remotes/* --all`). */
+	hideRemotes?: boolean;
+	/** `--first-parent`: follow only the first parent of merges. */
+	firstParent?: boolean;
+	/**
+	 * `topo` (`--topo-order`, what `git log --graph` uses) or `date` (`--date-order`). Both list
+	 * children before their parents, which drawing a graph needs. Default: git's own order.
+	 */
+	order?: 'topo' | 'date';
 	/** `--author`: a regular expression matched against "Name <email>". */
 	author?: string;
 	/** `--since`: any date git understands, such as "2024-01-31" or "2 weeks ago". */
@@ -58,6 +67,11 @@ export function logArgs(query: LogQuery): {
 	if (set(query.pickaxe)) options.push(`-S${query.pickaxe}`);
 	if (set(query.pickaxeRegex)) options.push(`-G${query.pickaxeRegex}`);
 	if (query.follow) options.push('--follow');
+	if (query.firstParent) options.push('--first-parent');
+	if (query.order === 'topo') options.push('--topo-order');
+	if (query.order === 'date') options.push('--date-order');
+	// --exclude applies to the next --all, so it has to come first.
+	if (query.all && query.hideRemotes) options.push('--exclude=refs/remotes/*');
 	if (query.all) options.push('--all');
 
 	const revisions = (query.revisions ?? []).filter(set);
@@ -76,5 +90,18 @@ export function hasFilters(query: LogQuery): boolean {
 			query.pickaxe,
 			query.pickaxeRegex
 		].some(set) || (query.paths ?? []).some(set)
+	);
+}
+
+/**
+ * True when a graph of the query's commits means something. Filters that pick commits by author,
+ * message or content leave out the commits in between, so the lines would join unrelated commits;
+ * git draws them unconnected. Dates, ranges and paths keep the history connected: paths because
+ * git rewrites each commit's parents to the nearest ones that touch the paths.
+ */
+export function drawsGraph(query: LogQuery): boolean {
+	return (
+		![query.author, query.grep, query.pickaxe, query.pickaxeRegex].some(set) &&
+		!query.follow
 	);
 }

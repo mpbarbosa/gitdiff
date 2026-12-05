@@ -6,7 +6,19 @@ export type {
 	ListCommitsOptions,
 	OpenOptions
 } from './repository.js';
-export {hasFilters, logArgs} from './log.js';
+export {drawsGraph, hasFilters, logArgs} from './log.js';
+export {
+	CROSS,
+	DOWN,
+	GraphLayout,
+	layoutGraph,
+	LEFT,
+	NODE,
+	readEdges,
+	RIGHT,
+	UP
+} from './graph.js';
+export type {GraphOptions, GraphRow} from './graph.js';
 export type {LogQuery} from './log.js';
 export {refsByCommit} from './refs.js';
 export {sanitizeForTerminal} from './sanitize.js';

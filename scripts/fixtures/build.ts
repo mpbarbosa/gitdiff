@@ -16,7 +16,8 @@ export const FIXTURE_NAMES = [
 	'encoding',
 	'hostile',
 	'detached',
-	'shallow'
+	'shallow',
+	'tangled'
 ] as const;
 
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
@@ -272,6 +273,45 @@ const builders: Record<
 			['octo-a', 'octo-b', 'octo-c'],
 			'Octopus merge of three branches'
 		);
+		// A remote-tracking branch with a commit no local branch has.
+		repo.switch('--create', 'review', 'feature');
+		repo.write('feature.txt', 'one\ntwo\nreviewed\n').commit('Review: tidy');
+		repo.git('update-ref', 'refs/remotes/origin/review', 'HEAD');
+		repo.switch('main');
+		repo.git('branch', '--delete', '--force', 'review');
+	},
+
+	/**
+	 * Shapes a graph layout gets wrong: a criss-cross merge, a branch from an old commit merged
+	 * much later, a second root merged in, and a merge whose parent another branch also leads to.
+	 */
+	tangled(dir) {
+		const repo = FixtureRepo.init(dir);
+		repo.write('a.txt', '1\n').commit('A1');
+		repo.write('a.txt', '2\n').commit('A2');
+		repo.switch('--create', 'old');
+		repo.switch('main');
+		repo.write('a.txt', '3\n').commit('A3');
+		repo.switch('--create', 'x');
+		const x1 = repo.write('x.txt', 'x\n').commit('X1');
+		repo.switch('--create', 'y', 'main');
+		const y1 = repo.write('y.txt', 'y\n').commit('Y1');
+		// Criss-cross: each branch merges the other's first commit.
+		repo.switch('x');
+		repo.merge([y1], 'X2: merge Y1');
+		repo.switch('y');
+		repo.merge([x1], 'Y2: merge X1');
+		repo.switch('old');
+		repo.write('old.txt', 'old\n').commit('O1: on top of A2');
+		repo.switch('--orphan', 'docs');
+		repo.write('docs.txt', 'docs\n').commit('D1: unrelated root');
+		repo.switch('main');
+		repo.write('a.txt', '4\n').commit('A4');
+		repo.merge(['x'], 'Merge x');
+		repo.merge(['y'], 'Merge y');
+		repo.merge(['old'], 'Merge old');
+		repo.merge(['--allow-unrelated-histories', 'docs'], 'Merge docs');
+		repo.write('a.txt', '5\n').commit('A5');
 	},
 
 	/** Renames (exact and with edits), binary files, a deletion and a mode change. */

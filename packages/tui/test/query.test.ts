@@ -104,6 +104,26 @@ describe('describeQuery', () => {
 		});
 		expect(withoutFilters(query)).toEqual({revisions: ['main']});
 	});
+
+	it('names view settings, and keeps them when filters are cleared', () => {
+		const query = {
+			all: true,
+			author: 'ana',
+			order: 'date',
+			firstParent: true,
+			hideRemotes: true
+		} as const;
+		expect(describeQuery(query)).toBe(
+			'all refs · author:ana · first parents · date order · no remotes'
+		);
+		expect(describeQuery({order: 'topo'})).toBe('HEAD');
+		expect(withoutFilters(query)).toEqual({
+			all: true,
+			order: 'date',
+			firstParent: true,
+			hideRemotes: true
+		});
+	});
 });
 
 describe('refChoices', () => {

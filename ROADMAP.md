@@ -93,6 +93,16 @@ Decisions made while building it:
 
 This is the riskiest phase. Prototype the layout algorithm against fixtures before building any UI for it.
 
+Decisions made while building it:
+
+- **Lanes stay in their column** (as in gitk and lazygit) instead of shifting sideways as in git. git keeps lanes packed and spends extra lines drawing each shift; with one row per commit some shifts cannot be drawn without lines touching ambiguously. So "matches `git log --graph`" means the same commits, in the same order, with the same edges: a test reads the edges back out of the drawn rows and compares them with git's on every fixture and on all of tmux (13.8k commits), which also proves every row reads one way. The columns differ from git's.
+- A commit takes the leftmost lane that leads to it, and its first parent continues straight down; lanes that lead to the same commit meet on its row. Every horizontal line on a row touches that row's commit, and a lane that crosses one is drawn unbroken (`│`, never `┼`), so a crossing never looks like a junction.
+- Edges go only to parents that are listed, as in git: with a path filter, parents are rewritten (`--parents`) to the nearest commits that touch the paths; parents outside a range or before `--since` get no edge. Those are only known once the list is complete, so the graph is laid out once more at that point. Rewritten parents never reach the diff: a commit is still diffed against its real first parent.
+- Filters that pick commits by author, message or content (`--author`, `--grep`, `-S`, `-G`) and `--follow` draw no graph: the lines would join commits that are not related directly.
+- Topological order is now the default, as `git log --graph` uses. Without a commit-graph file, git has to walk the whole history before printing the first topological commit: 0.14 s on tmux, much longer on the kernel. Phase 6's commit-graph hint covers that.
+- Measured on tmux, all refs, 13.8k commits loaded: layout takes 3 µs a commit, and a keypress redraws in about 16 ms at the end of the list, the graph adding 1-4 ms. React's development build costs about a third of that; the CLI still runs it, which Phase 6 should change.
+- The graph gets a tenth of the terminal width (3 to 12 lanes); further lanes fold into a `┄` column, and a commit in a folded lane is still drawn there.
+
 ### Phase 5: Diff quality (M)
 
 - Unified mode always; side-by-side when the terminal is wide enough (about 160 columns), with an automatic fallback.

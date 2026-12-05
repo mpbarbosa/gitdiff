@@ -8,6 +8,7 @@ import {Box, useApp, useInput, useWindowSize, type Key} from 'ink';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {HelpScreen, RowView, RowWindow} from './components.js';
 import {FilterForm, RefPicker} from './dialogs.js';
+import {graphSegments, usedColumns, type Charset} from './graph.js';
 import {editLine} from './input.js';
 import {describeQuery, withoutFilters, withRevisions} from './query.js';
 import {findMatch} from './search.js';
@@ -35,11 +36,17 @@ export interface AppProps {
 	detailDelay?: number;
 	/** What to list at start, from the command line. Default: HEAD, unfiltered. */
 	initialQuery?: LogQuery;
+	/** Characters for the graph. Default: box drawing. */
+	charset?: Charset;
 }
 
 type Focus = 'list' | 'detail';
 /** What has the keyboard besides the two panes. */
 type Mode = 'none' | 'help' | 'refs' | 'filters' | 'search';
+
+/** The graph gets about a tenth of the width, within these bounds, in columns of two cells. */
+const GRAPH_MIN_COLUMNS = 3;
+const GRAPH_MAX_COLUMNS = 12;
 
 /** Smallest terminal the layout works in. */
 const MIN_ROWS = 8;
@@ -77,14 +84,19 @@ export function App({
 	now,
 	pages = DEFAULT_PAGES,
 	detailDelay,
-	initialQuery = {}
+	initialQuery = {},
+	charset = 'unicode'
 }: AppProps) {
 	const {exit} = useApp();
 	const windowSize = useWindowSize();
 	const {columns, rows: height} = size ?? windowSize;
 	const clock = now ?? Math.floor(Date.now() / 1000);
 
-	const [query, setQuery] = useState<LogQuery>(initialQuery);
+	// Topological order, as `git log --graph` uses: each branch's commits stay together.
+	const [query, setQuery] = useState<LogQuery>({
+		order: 'topo',
+		...initialQuery
+	});
 	const log = useCommitLog(repo, query, pages);
 	const refs = useRefs(repo);
 	const [selected, setSelected] = useState(0);
@@ -194,6 +206,31 @@ export function App({
 				setSearchInput('');
 				return setMode('search');
 			}
+			if (input === 'p') {
+				changeQuery({...query, firstParent: !query.firstParent});
+				return setNotice(
+					query.firstParent
+						? 'Showing every parent'
+						: 'Showing first parents only'
+				);
+			}
+			if (input === 'o') {
+				const order = query.order === 'date' ? 'topo' : 'date';
+				changeQuery({...query, order});
+				return setNotice(
+					order === 'date'
+						? 'Date order: commits by commit date'
+						: 'Topological order: each branch kept together'
+				);
+			}
+			if (input === 'R') {
+				changeQuery({...query, hideRemotes: !query.hideRemotes});
+				return setNotice(
+					query.hideRemotes
+						? 'Showing remote branches'
+						: 'Hiding remote branches'
+				);
+			}
 			if ((input === 'n' || input === 'N') && focus === 'list') {
 				if (searchTerm)
 					jumpToMatch(searchTerm, selected, input === 'n' ? 1 : -1);
@@ -291,18 +328,33 @@ export function App({
 				: message('Loading commits…', 'gray');
 	} else {
 		listRows = [];
-		for (
-			let i = listOffset.current;
-			i < listOffset.current + listHeight && i < log.count;
-			i++
-		) {
+		const first = listOffset.current;
+		const last = Math.min(first + listHeight, log.count);
+		// One graph width for the rows on screen, so the subjects line up.
+		const graphCap = clamp(
+			Math.floor(columns / 10),
+			GRAPH_MIN_COLUMNS,
+			GRAPH_MAX_COLUMNS
+		);
+		let graphColumns = 0;
+		for (let i = first; i < last && log.graph; i++) {
+			const row = log.graph[i];
+			if (row) graphColumns = Math.max(graphColumns, usedColumns(row));
+		}
+		graphColumns = Math.min(graphColumns, graphCap);
+		for (let i = first; i < last; i++) {
 			const c = log.commits[i]!;
+			const row = log.graph?.[i];
+			const commitRefs = refs.byCommit.get(c.hash) ?? [];
 			listRows[i] = commitRow(
 				c,
-				refs.byCommit.get(c.hash) ?? [],
+				query.hideRemotes
+					? commitRefs.filter((r) => r.kind !== 'remote')
+					: commitRefs,
 				refs.head,
 				columns,
-				clock
+				clock,
+				row ? graphSegments(row, graphColumns, charset) : []
 			);
 		}
 	}

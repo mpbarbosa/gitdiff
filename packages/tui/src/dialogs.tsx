@@ -11,7 +11,7 @@ import {useInput} from 'ink';
 import {useMemo, useRef, useState} from 'react';
 import {RowWindow} from './components.js';
 import {editLine} from './input.js';
-import {refChoices, type RefChoice} from './query.js';
+import {refChoices, viewSettings, type RefChoice} from './query.js';
 import {clamp, follow} from './scroll.js';
 import type {Row, Segment} from './text.js';
 
@@ -164,6 +164,7 @@ export function FilterForm({
 		const next: LogQuery = {
 			...(query.revisions ? {revisions: query.revisions} : {}),
 			...(query.all ? {all: true} : {}),
+			...viewSettings(query),
 			author: values.author,
 			since: values.since,
 			until: values.until,

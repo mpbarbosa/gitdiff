@@ -56,6 +56,19 @@ describe('parseArgs', () => {
 		);
 	});
 
+	it('reads the graph options', () => {
+		expect(parseArgs(['--first-parent', '--date-order'])).toEqual({
+			kind: 'view',
+			path: '.',
+			query: {firstParent: true, order: 'date'}
+		});
+		expect(parseArgs(['--topo-order'])).toMatchObject({
+			query: {order: 'topo'}
+		});
+		expect(parseArgs(['--ascii'])).toMatchObject({ascii: true});
+		expect(parseArgs([])).not.toHaveProperty('ascii');
+	});
+
 	it('reads several revisions, ranges and exclusions', () => {
 		expect(parseArgs(['main', '^old', 'a..b'])).toMatchObject({
 			query: {revisions: ['main', '^old', 'a..b']}

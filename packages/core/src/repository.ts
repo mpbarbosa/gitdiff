@@ -34,6 +34,12 @@ export interface ListCommitsOptions extends LogQuery {
 	skip?: number;
 	/** Most commits to return. Unlimited by default. */
 	limit?: number;
+	/**
+	 * List parents the way `git log --parents` and `--graph` do. With a path filter, each commit's
+	 * parents become the nearest listed ancestors that touch the paths, so a graph stays
+	 * connected. Without paths it changes nothing.
+	 */
+	rewriteParents?: boolean;
 }
 
 export interface DiffOptions {
@@ -133,6 +139,7 @@ export class Repository {
 			'--no-textconv',
 			'--no-ext-diff',
 			LIST_FORMAT,
+			...(options.rewriteParents ? ['--parents'] : []),
 			...(skip ? [`--skip=${skip}`] : []),
 			...(limit !== undefined ? [`--max-count=${limit}`] : []),
 			...filters,
@@ -142,10 +149,12 @@ export class Repository {
 			...paths
 		];
 		const parser = new CommitStreamParser();
+		// Rewritten parents are not the ones to diff against, so they must not reach the cache.
+		const realParents = !(options.rewriteParents && paths.length);
 		try {
 			for await (const chunk of this.git.stream(args)) {
 				for (const commit of parser.push(chunk)) {
-					this.parents.set(commit.hash, commit.parents);
+					if (realParents) this.parents.set(commit.hash, commit.parents);
 					yield commit;
 				}
 			}

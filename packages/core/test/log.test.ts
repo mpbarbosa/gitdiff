@@ -140,6 +140,22 @@ const cases: [
 		['--all', '--grep=^Add'],
 		3
 	],
+	['first parents only', 'tangled', {firstParent: true}, ['--first-parent'], 9],
+	['topological order', 'tangled', {order: 'topo'}, ['--topo-order'], 15],
+	[
+		'date order',
+		'tangled',
+		{order: 'date', all: true},
+		['--date-order', '--all'],
+		15
+	],
+	[
+		'all refs without remote branches',
+		'merges',
+		{all: true, hideRemotes: true},
+		['--exclude=refs/remotes/*', '--all'],
+		9
+	],
 	[
 		'combined filters',
 		'renames',
