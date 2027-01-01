@@ -1,8 +1,8 @@
 // The public entry point: open a repository, then list commits and refs and read commits and
 // diffs. Every method is read-only.
 
-import {stat} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {lstat, stat} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
 import {
 	CommitStreamParser,
 	DETAIL_FORMAT,
@@ -18,6 +18,7 @@ import {
 	InvalidHashError,
 	NoMergeBaseError,
 	NotARepositoryError,
+	NoWorkTreeError,
 	UnknownRevisionError
 } from './errors.js';
 import {decode, ensureGitVersion, Git} from './git.js';
@@ -30,7 +31,10 @@ import type {
 	FileChange,
 	FileDiff,
 	Head,
-	RefList
+	RefList,
+	WorkingComparison,
+	WorkingSide,
+	WorkingStatus
 } from './types.js';
 
 export interface OpenOptions {
@@ -86,10 +90,8 @@ function assertCount(name: string, value: number | undefined): void {
 	}
 }
 
-/** Diff options shared by every diff-tree call: no external programs, fixed prefixes. */
-const DIFF_TREE = [
-	'diff-tree',
-	'-r',
+/** Options for every diff: no external programs, no colour. */
+const DIFF_OPTIONS = [
 	// Renames, and copies from files changed in the same diff, as `git diff -M -C` finds them.
 	'-M',
 	'-C',
@@ -97,6 +99,13 @@ const DIFF_TREE = [
 	'--no-ext-diff',
 	'--no-textconv'
 ];
+
+/** Two commits compared. */
+const DIFF_TREE = ['diff-tree', '-r', ...DIFF_OPTIONS];
+
+// The index and the working tree are compared with diff-index (from a tree) and diff-files (from
+// the index), never with `git diff`: that refreshes the index and writes the refresh back, even
+// with GIT_OPTIONAL_LOCKS=0, and reads diff settings from the user's config.
 
 /**
  * Context for `wholeFiles`: more lines than any file has. Not INT_MAX: git merges two hunks when
@@ -113,7 +122,6 @@ function diffArgs(
 ): string[] {
 	// Options must come before --end-of-options; everything after it is a revision.
 	return [
-		'--no-commit-id',
 		...(options.ignoreWhitespace ? ['--ignore-all-space'] : []),
 		...(from ? [] : ['--root']),
 		'--end-of-options',
@@ -121,6 +129,45 @@ function diffArgs(
 		'--',
 		...(options.paths ?? [])
 	];
+}
+
+/**
+ * The command, options and revision for a diff from `tree` (null: the index) to the index or the
+ * working tree.
+ */
+function workingDiffArgs(
+	tree: string | null,
+	to: WorkingSide,
+	options: DiffOptions
+): {command: string[]; revision: string[]} {
+	return {
+		command: [
+			tree ? 'diff-index' : 'diff-files',
+			...(to === 'index' ? ['--cached'] : []),
+			...DIFF_OPTIONS
+		],
+		revision: [
+			...(options.ignoreWhitespace ? ['--ignore-all-space'] : []),
+			'--end-of-options',
+			...(tree ? [tree] : []),
+			'--',
+			...(options.paths ?? [])
+		]
+	};
+}
+
+/**
+ * diff-index and diff-files compare the working tree by the timestamps the index holds, without
+ * refreshing them, so a file that was touched but not changed is listed as modified, with no
+ * line counts and no patch. These are the entries to drop.
+ */
+function changedContent(file: FileChange): boolean {
+	return !(
+		file.status === 'modified' &&
+		file.additions === null &&
+		!file.binary &&
+		file.oldMode === file.newMode
+	);
 }
 
 /**
@@ -160,6 +207,8 @@ export async function openRepository(
 export class Repository {
 	/** Parent hashes by commit hash. Commits never change, so entries never go stale. */
 	private readonly parents = new Map<string, string[]>();
+	/** The top of the working tree, or null without one; read once. */
+	private topLevel: Promise<string | null> | null = null;
 
 	constructor(
 		private readonly git: Git,
@@ -307,6 +356,121 @@ export class Repository {
 		return {base, target: b, files, diff};
 	}
 
+	/**
+	 * How many files have staged and uncommitted changes, optionally only among `paths`, counted as
+	 * compareWorking lists them. Null in a repository with no working tree.
+	 */
+	async workingStatus(
+		paths: readonly string[] = []
+	): Promise<WorkingStatus | null> {
+		if (!(await this.workTree())) return null;
+		const head = await this.headOrEmptyTree();
+		const count = async (to: WorkingSide) => {
+			const {command, revision} = workingDiffArgs(head, to, {paths});
+			const files = await this.readFileChanges(command, revision);
+			return files.filter(changedContent).length;
+		};
+		const [staged, uncommitted] = await Promise.all([
+			count('index'),
+			count('worktree')
+		]);
+		return {staged, uncommitted};
+	}
+
+	/**
+	 * Compares a revision with the index (`git diff --cached from`) or the working tree
+	 * (`git diff from`). A null `from` compares the index with the working tree (`git diff`): the
+	 * changes not staged yet. With `mergeBase`, compares from the merge base of `from` and HEAD,
+	 * like `git diff --merge-base from`: what HEAD and the changes on top of it changed since they
+	 * split from `from`. "HEAD" before the first commit compares from an empty tree. Untracked
+	 * files are not included, as in git. Fails with NoWorkTreeError in a bare repository,
+	 * UnknownRevisionError, or NoMergeBaseError.
+	 */
+	async compareWorking(
+		from: string | null,
+		to: WorkingSide,
+		options: CompareOptions = {}
+	): Promise<WorkingComparison> {
+		const top = await this.workTree();
+		if (!top) throw new NoWorkTreeError(this.path);
+		if (from === null && to === 'index') {
+			throw new RangeError('Compare the index with a revision or the worktree');
+		}
+		let base: string | null = null;
+		let tree: string | null = null;
+		if (from === 'HEAD') {
+			tree = await this.headOrEmptyTree();
+			if (await this.isCommit(tree)) base = tree;
+		} else if (from !== null) {
+			base = tree = await this.resolve(from);
+		}
+		if (from !== null && options.mergeBase) {
+			const head = base && (await this.isCommit('HEAD')) ? 'HEAD' : null;
+			const result = head
+				? await this.git.tryRun(['merge-base', '--end-of-options', base!, head])
+				: null;
+			if (result?.exitCode !== 0) throw new NoMergeBaseError(from, 'HEAD');
+			base = tree = decode(result.stdout).trim();
+		}
+		const {command, revision} = workingDiffArgs(tree, to, options);
+		const [files, diff] = await Promise.all([
+			this.readFileChanges(command, revision),
+			this.readPatch(command, revision, options, (file) =>
+				// The working tree's side is not in the object database: size the file on disk.
+				to === 'worktree'
+					? lstat(join(top, file.newPath!)).then(
+							(info) => info.size,
+							() => null
+						)
+					: this.blobSize(file.newBlob)
+			)
+		]);
+		return {
+			from: from === null ? 'index' : 'commit',
+			base,
+			to,
+			files: files.filter(changedContent),
+			diff
+		};
+	}
+
+	/** The top directory of the working tree, or null in a bare repository. */
+	private workTree(): Promise<string | null> {
+		this.topLevel ??= this.git
+			.tryRun(['rev-parse', '--show-toplevel'])
+			.then((result) =>
+				result.exitCode === 0
+					? decode(result.stdout).replace(/\n$/, '') || null
+					: null
+			);
+		return this.topLevel;
+	}
+
+	/** HEAD's commit, or the empty tree when HEAD has no commits yet. */
+	private async headOrEmptyTree(): Promise<string> {
+		const head = await this.git.tryRun([
+			'rev-parse',
+			'--verify',
+			'--quiet',
+			'HEAD^{commit}'
+		]);
+		if (head.exitCode === 0) return decode(head.stdout).trim();
+		// stdin is ignored, so git reads nothing and hashes an empty tree; nothing is written.
+		const tree = await this.git.run(['hash-object', '-t', 'tree', '--stdin']);
+		return decode(tree).trim();
+	}
+
+	private async isCommit(revision: string): Promise<boolean> {
+		const result = await this.git.tryRun([
+			'rev-parse',
+			'--verify',
+			'--quiet',
+			'--end-of-options',
+			`${revision}^{commit}`
+		]);
+		return result.exitCode === 0;
+	}
+
 	/** The full hash of the commit a revision names. */
 	private async resolve(revision: string): Promise<string> {
 		const result = await this.git.tryRun([
@@ -320,36 +484,62 @@ export class Repository {
 		return decode(result.stdout).trim();
 	}
 
-	private async fileChanges(
+	private fileChanges(
 		from: string | null,
 		to: string,
 		options: DiffOptions
 	): Promise<FileChange[]> {
-		return parseFileChanges(
-			await this.git.run([
-				...DIFF_TREE,
-				'-z',
-				'--raw',
-				'--numstat',
-				'--no-abbrev',
-				...diffArgs(from, to, options)
-			])
-		);
+		return this.readFileChanges(DIFF_TREE, [
+			'--no-commit-id',
+			...diffArgs(from, to, options)
+		]);
 	}
 
-	private async patch(
+	private patch(
 		from: string | null,
 		to: string,
 		options: DiffOptions
 	): Promise<FileDiff[]> {
+		return this.readPatch(
+			DIFF_TREE,
+			['--no-commit-id', ...diffArgs(from, to, options)],
+			options,
+			(file) => this.blobSize(file.newBlob)
+		);
+	}
+
+	/** The file list from a diff command and its revision arguments. */
+	private async readFileChanges(
+		command: readonly string[],
+		revision: readonly string[]
+	): Promise<FileChange[]> {
+		return parseFileChanges(
+			await this.git.run([
+				...command,
+				'-z',
+				'--raw',
+				'--numstat',
+				'--no-abbrev',
+				...revision
+			])
+		);
+	}
+
+	/** The parsed patch from a diff command; `newSize` sizes the new side of binary files. */
+	private async readPatch(
+		command: readonly string[],
+		revision: readonly string[],
+		options: DiffOptions,
+		newSize: (file: FileDiff) => Promise<number | null>
+	): Promise<FileDiff[]> {
 		const output = await this.git.run([
-			...DIFF_TREE,
+			...command,
 			'-p',
 			'--full-index',
 			'--src-prefix=a/',
 			'--dst-prefix=b/',
 			...(options.wholeFiles ? [`--unified=${WHOLE_FILE_CONTEXT}`] : []),
-			...diffArgs(from, to, options)
+			...revision
 		]);
 		const files = parseUnifiedDiff(decode(output));
 		await Promise.all(
@@ -358,7 +548,7 @@ export class Repository {
 				.map(async (file) => {
 					[file.oldSize, file.newSize] = await Promise.all([
 						this.blobSize(file.oldBlob),
-						this.blobSize(file.newBlob)
+						file.newPath ? newSize(file) : null
 					]);
 				})
 		);

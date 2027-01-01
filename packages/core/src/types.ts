@@ -143,3 +143,28 @@ export interface Comparison {
 	files: FileChange[];
 	diff: FileDiff[];
 }
+
+/** The two states of a repository's files that are not commits. */
+export type WorkingSide = 'index' | 'worktree';
+
+/** How many files have changes that are not committed, as `git diff --name-only` counts them. */
+export interface WorkingStatus {
+	/** Files that differ between HEAD and the index: what `git diff --cached` lists. */
+	staged: number;
+	/** Files that differ between HEAD and the working tree: what `git diff HEAD` lists. */
+	uncommitted: number;
+}
+
+/** A commit or the index compared with the index or the working tree. */
+export interface WorkingComparison {
+	/** What is compared from: a commit, or the index (only when `to` is the working tree). */
+	from: 'commit' | 'index';
+	/**
+	 * The commit compared from (the merge base with `mergeBase`). Null when comparing from the
+	 * index, or from HEAD before its first commit, which compares from an empty tree.
+	 */
+	base: string | null;
+	to: WorkingSide;
+	files: FileChange[];
+	diff: FileDiff[];
+}

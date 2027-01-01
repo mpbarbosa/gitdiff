@@ -1,9 +1,8 @@
-import type {Commit, LogQuery} from '@gitdiff/core';
+import type {LogQuery} from '@gitdiff/core';
 import {hasFilters} from '@gitdiff/core';
 import type {Key} from 'ink';
 import type {Compare} from './App.js';
 import {SPLIT_MIN_WIDTH} from './diffview.js';
-import {shortHash} from './format.js';
 import {withoutFilters} from './query.js';
 import {clamp} from './scroll.js';
 
@@ -36,11 +35,14 @@ export interface KeyContext {
 	changeQuery(next: LogQuery): void;
 
 	// The commit list.
-	commit: Commit | null;
+	/** The selected entry: a commit's hash, or the id of a staged or uncommitted row. */
+	selectedId: string | null;
+	/** A side of a comparison, as the status bar names it. */
+	nameOf(id: string): string;
 	selected: number;
 	setSelected(index: number): void;
-	/** Commits loaded so far, and whether that is all of them. */
-	loaded: number;
+	/** Entries listed so far, and whether that is the whole history. */
+	listLength: number;
 	allLoaded: boolean;
 	/** Asks for the last commit: loads the whole history, then selects it. */
 	selectLast(): void;
@@ -116,7 +118,7 @@ function move(ctx: KeyContext, step: Move | 'page' | '-page') {
 	);
 	const by: Move = step === 'page' ? page : step === '-page' ? -page : step;
 	if (ctx.focus === 'list') {
-		const last = Math.max(0, ctx.loaded - 1);
+		const last = Math.max(0, ctx.listLength - 1);
 		if (by === 'top') ctx.setSelected(0);
 		else if (by === 'bottom') {
 			if (ctx.allLoaded) ctx.setSelected(last);
@@ -197,7 +199,7 @@ export const BINDINGS: readonly Binding[] = [
 		help: 'Open the selected commit in the detail pane',
 		list: 'Move into the detail pane',
 		run: (ctx) => {
-			if (ctx.commit) ctx.setFocus('detail');
+			if (ctx.selectedId) ctx.setFocus('detail');
 		}
 	},
 	{
@@ -345,18 +347,25 @@ export const BINDINGS: readonly Binding[] = [
 	},
 	{
 		keys: ['m'],
-		help: 'Compare the selected commit with the next one you select; m again to stop',
+		help: 'Compare the selected commit (or local changes) with the next one you select; m again to stop',
 		list: 'Compare from this commit; stop',
 		detail: 'Same',
-		run: ({compare, setCompare, commit, setDetailOffset, notify}) => {
+		run: ({
+			compare,
+			setCompare,
+			selectedId,
+			nameOf,
+			setDetailOffset,
+			notify
+		}) => {
 			setDetailOffset(0);
 			if (compare) {
 				setCompare(null);
 				return notify('Back to single commits');
 			}
-			if (!commit) return;
-			setCompare({from: commit.hash, to: null, mergeBase: false});
-			notify(`Comparing from ${shortHash(commit.hash)}: select another commit`);
+			if (!selectedId) return;
+			setCompare({from: selectedId, to: null, mergeBase: false});
+			notify(`Comparing from ${nameOf(selectedId)}: select another commit`);
 		}
 	},
 	{

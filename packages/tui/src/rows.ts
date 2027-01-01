@@ -9,7 +9,8 @@ import type {
 	FileDiff,
 	FileStatus,
 	Head,
-	Ref
+	Ref,
+	WorkingComparison
 } from '@gitdiff/core';
 import {diffRows, type DiffView} from './diffview.js';
 import {absoluteDate, relativeDate, shortHash} from './format.js';
@@ -263,6 +264,103 @@ export function comparisonRows(
 		}
 	]);
 	rows.push([{text: 'Press m to go back to single commits.', dimColor: true}]);
+	rows.push([]);
+	if (!comparison.files.length) {
+		rows.push([{text: 'No differences.'}]);
+		return rows;
+	}
+	rows.push(...fileSummary(comparison.files, false));
+	rows.push(...diffRows(comparison.diff, view));
+	return rows;
+}
+
+/** What the detail pane says about a comparison with the index or the working tree. */
+export interface WorkingHeading {
+	/** True while comparing with `m`; false when a working row is simply selected. */
+	comparing: boolean;
+	/** The sides were picked the other way round and are shown swapped. */
+	swapped: boolean;
+	mergeBase: boolean;
+}
+
+/**
+ * The detail pane for staged or uncommitted changes, or for a commit compared with the index or
+ * the working tree: what is compared, then the files and the diff.
+ */
+export function workingRows(
+	comparison: WorkingComparison,
+	base: Commit | null,
+	heading: WorkingHeading,
+	view: DiffView
+): Row[] {
+	const label = (text: string): Segment => ({
+		text: text.padEnd(11),
+		dimColor: true
+	});
+	const target =
+		comparison.to === 'index'
+			? 'The index: staged changes'
+			: 'The working tree: files as they are on disk';
+	let title: string;
+	if (heading.comparing) {
+		title =
+			comparison.to === 'index'
+				? 'Comparing with the index'
+				: 'Comparing with the working tree';
+	} else {
+		title =
+			comparison.to === 'index'
+				? 'Staged changes: HEAD to the index (git diff --cached)'
+				: 'Uncommitted changes: HEAD to the working tree (git diff HEAD)';
+	}
+	const fromCommit = comparison.from === 'commit';
+	const from: Row =
+		comparison.from === 'index'
+			? [{text: 'The index: staged changes'}]
+			: comparison.base
+				? [
+						{text: shortHash(comparison.base), color: 'yellow'},
+						...(base ? [{text: ` ${base.subject}`}] : [])
+					]
+				: [{text: 'HEAD, which has no commits yet', dimColor: true}];
+	const rows: Row[] = [
+		[{text: title, bold: true}],
+		[label(heading.mergeBase && fromCommit ? 'From base' : 'From'), ...from],
+		[label('To'), {text: target, color: 'magenta'}]
+	];
+	if (heading.comparing) {
+		if (heading.swapped) {
+			rows.push([
+				{
+					text: 'Shown from the older side to the newer one.',
+					dimColor: true
+				}
+			]);
+		}
+		if (fromCommit) {
+			rows.push([
+				{
+					text: heading.mergeBase
+						? 'From where HEAD split from the commit. Press . to compare directly.'
+						: 'Direct comparison. Press . to compare from the merge base with HEAD.',
+					dimColor: true
+				}
+			]);
+		}
+		rows.push([
+			{text: 'Press m to go back to single commits.', dimColor: true}
+		]);
+	} else {
+		rows.push([
+			{
+				text: 'Press m here and select a commit to compare that commit with this.',
+				dimColor: true
+			}
+		]);
+	}
+	if (comparison.to === 'worktree') {
+		rows.push([{text: 'Untracked files are not included.', dimColor: true}]);
+	}
 	rows.push([]);
 	if (!comparison.files.length) {
 		rows.push([{text: 'No differences.'}]);

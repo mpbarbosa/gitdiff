@@ -32,6 +32,13 @@ gitdiff --compare main...topic     # what topic changed since it left main
 
 The list then shows the commits in the range.
 
+Changes that are not committed show as up to two rows above HEAD, whenever the list includes HEAD and is not filtered by author, message, content or date:
+
+- **Uncommitted changes**: HEAD to the files on disk, as `git diff HEAD` shows them.
+- **Staged changes**: HEAD to the index, as `git diff --cached` shows them.
+
+They work like commits with `m`. Press `m` on any commit and select a row to compare that commit with the working tree or the index (`git diff <commit>`, `git diff --cached <commit>`); `.` then compares from the commit's merge base with HEAD, like `git diff --merge-base`. Press `m` on the staged row and select the uncommitted one to see only what is not staged yet (`git diff`). Untracked files are not included, as in git. The rows are read again whenever the selection comes back to the top of the list, so `g` picks up files changed since gitdiff started. gitdiff never writes the index to do this.
+
 The screen shows the commit list on top and the selected commit below: its metadata, message, changed files and diff. Inside it, `r` picks what to show (HEAD, all refs, or one branch, tag or remote), `f` edits the filters, and `/` searches the commits already loaded.
 
 | Key                         | In the commit list              | In the detail pane |
@@ -96,7 +103,7 @@ const details = await repo.getCommit(hash); // message and changed files
 const diff = await repo.getDiff(hash); // files, hunks and lines
 ```
 
-Strings come back exactly as git stored them. Pass anything you print through `sanitizeForTerminal`, because commit messages, names, paths and file contents can carry escape sequences. Failures are `GitError` subclasses: `GitNotFoundError`, `GitTooOldError`, `NotARepositoryError`, `EmptyRepositoryError`, `UnknownRevisionError`, `InvalidHashError` and `InvalidQueryError` (an invalid filter, with git's reason).
+Strings come back exactly as git stored them. Pass anything you print through `sanitizeForTerminal`, because commit messages, names, paths and file contents can carry escape sequences. Failures are `GitError` subclasses: `GitNotFoundError`, `GitTooOldError`, `NotARepositoryError`, `EmptyRepositoryError`, `UnknownRevisionError`, `InvalidHashError`, `NoWorkTreeError` (staged or uncommitted changes in a bare repository) and `InvalidQueryError` (an invalid filter, with git's reason).
 
 ## Development
 

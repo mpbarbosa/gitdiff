@@ -218,6 +218,9 @@ describe('App: choosing and filtering commits', () => {
 			getCommit: (hash) => real.getCommit(hash),
 			getDiff: (hash, path) => real.getDiff(hash, path),
 			compare: (from, to, options) => real.compare(from, to, options),
+			workingStatus: (paths) => real.workingStatus(paths),
+			compareWorking: (from, to, options) =>
+				real.compareWorking(from, to, options),
 			listRefs: () => new Promise<never>(() => undefined)
 		};
 		const {waitFor, press} = await start('linear', {repo});

@@ -30,9 +30,20 @@ import {
 	type PageSizes,
 	type RepositoryApi
 } from './hooks.js';
-import {commitRow, comparisonRows, detailRows} from './rows.js';
+import {commitRow, comparisonRows, detailRows, workingRows} from './rows.js';
 import {clamp, follow, maxOffset} from './scroll.js';
 import type {Row} from './text.js';
+import {
+	isWorking,
+	rowRequest,
+	SHORT_NAME,
+	TITLE,
+	useWorkingComparison,
+	useWorkingEntries,
+	workingRequest,
+	workingRow,
+	type WorkingEntry
+} from './working.js';
 
 export interface AppProps {
 	repo: RepositoryApi;
@@ -53,7 +64,10 @@ export interface AppProps {
 	initialCompare?: Compare;
 }
 
-/** Two revisions compared in the detail pane. A null `to` follows the selected commit. */
+/**
+ * Two revisions compared in the detail pane. A null `to` follows the selected commit. Either side
+ * may be a working row's id (WORKTREE or INDEX from working.ts).
+ */
 export interface Compare {
 	from: string;
 	to: string | null;
@@ -122,6 +136,8 @@ export function App({
 		initialCompare ?? null
 	);
 	const [wantEnd, setWantEnd] = useState(false);
+	/** Bumped to read the index and the working tree again. */
+	const [generation, setGeneration] = useState(0);
 	const listOffset = useRef(0);
 
 	// Layout: commit list, a divider, the detail pane, and a status bar.
@@ -132,25 +148,54 @@ export function App({
 	);
 	const detailHeight = Math.max(1, height - 2 - listHeight);
 
-	const commit = log.commits[selected] ?? null;
+	// Staged and uncommitted changes, as rows above the commits: list entries 0 to extra - 1.
+	const working = useWorkingEntries(repo, query, generation);
+	const extra = working.length;
+	const total = extra + log.count;
+	const workingEntry = working[selected] ?? null;
+	const commit =
+		selected >= extra ? (log.commits[selected - extra] ?? null) : null;
+	/** The selected entry: a commit hash or a working row's id. */
+	const selectedId = workingEntry?.id ?? commit?.hash ?? null;
+
 	const diffOptions = {ignoreWhitespace, wholeFiles};
-	const compareTo = compare ? (compare.to ?? commit?.hash ?? null) : null;
+	const compareTo = compare ? (compare.to ?? selectedId) : null;
+	const workingReq = compare
+		? compareTo
+			? workingRequest(compare.from, compareTo, compare.mergeBase)
+			: null
+		: workingEntry
+			? rowRequest(workingEntry.id)
+			: null;
+	const comparesCommits =
+		compare !== null &&
+		compareTo !== null &&
+		!isWorking(compare.from) &&
+		!isWorking(compareTo);
 	const detail = useCommitDetails(
 		repo,
-		compare ? null : (commit?.hash ?? null),
+		compare || workingEntry ? null : (commit?.hash ?? null),
 		detailDelay,
 		diffOptions
 	);
 	const comparison = useComparison(
 		repo,
 		compare?.from ?? '',
-		compareTo,
+		comparesCommits ? compareTo : null,
 		detailDelay,
 		{
 			...diffOptions,
 			mergeBase: compare?.mergeBase ?? false
 		}
 	);
+	const workingComparison = useWorkingComparison(
+		repo,
+		workingReq,
+		generation,
+		detailDelay,
+		diffOptions
+	);
+	const workingKey = workingReq && JSON.stringify(workingReq);
 	const split = preferSplit && columns >= SPLIT_MIN_WIDTH;
 	const view: DiffView = useMemo(
 		() => ({width: columns, split, colors, expanded}),
@@ -160,8 +205,32 @@ export function App({
 		log.commits.find((c) => c.hash === hash) ?? null;
 
 	const detailContent = useMemo((): Row[] => {
+		if (workingReq) {
+			if (workingComparison.status === 'loading') {
+				return message(compare ? 'Comparing…' : 'Loading…');
+			}
+			if (workingComparison.status === 'error')
+				return message(describeError(workingComparison.error), 'red');
+			const result = workingComparison.comparison;
+			return workingRows(
+				result,
+				result.base ? commitByHash(result.base) : null,
+				{
+					comparing: Boolean(compare),
+					swapped: workingReq.swapped,
+					mergeBase: workingReq.mergeBase
+				},
+				view
+			);
+		}
 		if (compare) {
 			if (!compareTo) return [];
+			if (!comparesCommits) {
+				return message(
+					'Select a commit, or the other row of local changes, to compare with.',
+					'gray'
+				);
+			}
 			if (comparison.status === 'loading') return message('Comparing…');
 			if (comparison.status === 'error')
 				return message(describeError(comparison.error), 'red');
@@ -196,24 +265,51 @@ export function App({
 		compare,
 		compareTo,
 		comparison,
+		comparesCommits,
+		workingKey,
+		workingComparison,
 		log.count
 	]);
 
 	// Load ahead of the selection, and everything when the user asked for the last commit.
 	useEffect(() => {
 		if (log.done || log.loading) return;
-		if (wantEnd || selected >= log.count - listHeight * 2) log.loadMore();
-	}, [log, selected, listHeight, wantEnd]);
+		if (wantEnd || selected - extra >= log.count - listHeight * 2)
+			log.loadMore();
+	}, [log, selected, extra, listHeight, wantEnd]);
 
 	useEffect(() => {
 		if (wantEnd && log.done) {
-			setSelected(Math.max(0, log.count - 1));
+			setSelected(Math.max(0, extra + log.count - 1));
 			setWantEnd(false);
 		}
-	}, [wantEnd, log.done, log.count]);
+	}, [wantEnd, log.done, log.count, extra]);
 
 	// A new commit starts at the top of its details.
-	useEffect(() => setDetailOffset(0), [commit?.hash]);
+	useEffect(() => setDetailOffset(0), [selectedId]);
+
+	// The files change without telling us. Read them again whenever the selection settles at the
+	// top of the list, where the working rows are or would appear.
+	const queryKey = JSON.stringify(query);
+	useEffect(() => {
+		// Only a new selection or a new list reads them again, not every render.
+		if (selected <= extra) setGeneration((g) => g + 1);
+	}, [selectedId, queryKey]);
+
+	// When working rows appear or go, keep the same entry selected. The exception is the top row:
+	// new rows above it are what the user went to the top to see.
+	const lastWorking = useRef<WorkingEntry[]>(working);
+	useEffect(() => {
+		const before = lastWorking.current;
+		lastWorking.current = working;
+		if (before.length === working.length) return;
+		setSelected((s) => {
+			if (s === 0 && before.length === 0) return 0;
+			if (s >= before.length) return s + working.length - before.length;
+			const same = working.findIndex((e) => e.id === before[s]!.id);
+			return same === -1 ? Math.min(s, working.length) : same;
+		});
+	}, [working]);
 
 	const lastDetailOffset = maxOffset(detailContent.length, detailHeight);
 	/** Detail rows where a change starts, for ] and [. */
@@ -223,6 +319,13 @@ export function App({
 	);
 
 	const refsOf = (hash: string) => refs.byCommit.get(hash) ?? [];
+	/** A side of a comparison, as the status bar names it. */
+	const revision = (r: string) =>
+		isWorking(r)
+			? SHORT_NAME[r]
+			: /^[0-9a-f]{40,64}$/.test(r)
+				? shortHash(r)
+				: r;
 
 	/** Lists a different set of commits, starting again from the top. */
 	const changeQuery = (next: LogQuery) => {
@@ -234,11 +337,13 @@ export function App({
 	};
 
 	const jumpToMatch = (term: string, from: number, direction: 1 | -1) => {
-		const found = findMatch(log.commits, refsOf, term, from, direction);
+		// From a working row, search from the top of the commits.
+		const start = from >= extra ? from - extra : direction === 1 ? -1 : 0;
+		const found = findMatch(log.commits, refsOf, term, start, direction);
 		if (found === -1) {
 			setNotice(`Not found in the ${log.count} loaded commits: ${term}`);
 		} else {
-			setSelected(found);
+			setSelected(found + extra);
 			setFocus('list');
 		}
 	};
@@ -274,10 +379,11 @@ export function App({
 				exit,
 				query,
 				changeQuery,
-				commit,
+				selectedId,
+				nameOf: revision,
 				selected,
 				setSelected,
-				loaded: log.count,
+				listLength: total,
 				allLoaded: log.done,
 				selectLast: () => setWantEnd(true),
 				listHeight,
@@ -337,13 +443,13 @@ export function App({
 
 	// The commit list.
 	listOffset.current = follow(
-		clamp(listOffset.current, 0, maxOffset(log.count, listHeight)),
+		clamp(listOffset.current, 0, maxOffset(total, listHeight)),
 		selected,
 		listHeight
 	);
 	let listRows: Row[];
 	if (log.count === 0) {
-		listRows = log.error
+		const emptyRows = log.error
 			? message(describeError(log.error), 'red')
 			: log.done
 				? hasFilters(query)
@@ -358,25 +464,36 @@ export function App({
 						]
 					: message('No commits.', 'gray')
 				: message('Loading commits…', 'gray');
+		// Before the first commit, staged files still show above the message.
+		listRows = [
+			...working.map((entry) =>
+				workingRow(entry, columns, extra ? 1 : 0, charset)
+			),
+			...emptyRows
+		];
 	} else {
 		listRows = [];
 		const first = listOffset.current;
-		const last = Math.min(first + listHeight, log.count);
+		const last = Math.min(first + listHeight, total);
 		// One graph width for the rows on screen, so the subjects line up.
 		const graphCap = clamp(
 			Math.floor(columns / 10),
 			GRAPH_MIN_COLUMNS,
 			GRAPH_MAX_COLUMNS
 		);
-		let graphColumns = 0;
-		for (let i = first; i < last && log.graph; i++) {
-			const row = log.graph[i];
+		let graphColumns = first < extra ? 1 : 0;
+		for (let i = Math.max(first, extra); i < last && log.graph; i++) {
+			const row = log.graph[i - extra];
 			if (row) graphColumns = Math.max(graphColumns, usedColumns(row));
 		}
 		graphColumns = Math.min(graphColumns, graphCap);
 		for (let i = first; i < last; i++) {
-			const c = log.commits[i]!;
-			const row = log.graph?.[i];
+			if (i < extra) {
+				listRows[i] = workingRow(working[i]!, columns, graphColumns, charset);
+				continue;
+			}
+			const c = log.commits[i - extra]!;
+			const row = log.graph?.[i - extra];
 			const commitRefs = refs.byCommit.get(c.hash) ?? [];
 			listRows[i] = commitRow(
 				c,
@@ -399,13 +516,15 @@ export function App({
 			dimColor: listFocused,
 			...(listFocused ? {} : {color: 'cyan'})
 		},
-		...(commit
-			? [
-					{text: shortHash(commit.hash), color: 'yellow'},
-					{text: ' '},
-					{text: commit.subject, bold: true}
-				]
-			: []),
+		...(workingEntry
+			? [{text: TITLE[workingEntry.id], color: 'magenta', bold: true}]
+			: commit
+				? [
+						{text: shortHash(commit.hash), color: 'yellow'},
+						{text: ' '},
+						{text: commit.subject, bold: true}
+					]
+				: []),
 		{
 			text: ' ' + '─'.repeat(columns),
 			dimColor: listFocused,
@@ -414,8 +533,8 @@ export function App({
 	];
 
 	// Status bar.
-	const position = commit
-		? `${selected + 1}/${log.count}${log.done ? '' : '+'}`
+	const position = selectedId
+		? `${selected + 1}/${total}${log.done ? '' : '+'}`
 		: '';
 	const loading = wantEnd
 		? '  loading history…'
@@ -429,8 +548,6 @@ export function App({
 		!listFocused && detailContent.length > detailHeight
 			? `  line ${detailOffset + 1}/${detailContent.length}`
 			: '';
-	const revision = (r: string) =>
-		/^[0-9a-f]{40,64}$/.test(r) ? shortHash(r) : r;
 	const diffState = [
 		compare &&
 			`comparing ${revision(compare.from)}${compare.mergeBase ? '...' : '..'}${
@@ -465,11 +582,11 @@ export function App({
 		<Box flexDirection="column" width={columns} height={height}>
 			<RowWindow
 				rows={listRows}
-				offset={log.count ? listOffset.current : 0}
+				offset={total ? listOffset.current : 0}
 				height={listHeight}
 				width={columns}
 				styleOf={(i) =>
-					log.count && i === selected
+					total && i === selected
 						? listFocused
 							? {inverse: true}
 							: {backgroundColor: 'gray'}

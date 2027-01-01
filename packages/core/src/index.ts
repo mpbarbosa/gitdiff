@@ -37,6 +37,7 @@ export {
 	InvalidQueryError,
 	NoMergeBaseError,
 	NotARepositoryError,
+	NoWorkTreeError,
 	UnknownRevisionError
 } from './errors.js';
 export type * from './types.js';
