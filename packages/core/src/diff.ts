@@ -56,12 +56,17 @@ export function parseFileChanges(output: Buffer): FileChange[] {
 
 	// Numstat entries: "<added>\t<deleted>\t<path>\0", or for a rename
 	// "<added>\t<deleted>\t\0<old path>\0<new path>\0". Binary files show "-" for both counts.
-	for (const change of changes) {
+	// They come in the same order as the raw entries, but diff-index and diff-files leave out files
+	// whose content did not change (see compareWorking), so a raw entry may have none.
+	let next = 0;
+	for (;;) {
 		const match = /^(\d+|-)\t(\d+|-)\t([^]*)$/.exec(tokens[i] ?? '');
 		if (!match) break;
 		const path = match[3] ? match[3] : tokens[i + 2];
 		i += match[3] ? 1 : 3;
-		if (path !== change.path) break; // Out of step: leave the remaining counts unknown.
+		while (next < changes.length && changes[next]!.path !== path) next++;
+		const change = changes[next++];
+		if (!change) break; // Out of step: leave the remaining counts unknown.
 		change.binary = match[1] === '-';
 		change.additions = change.binary ? null : Number(match[1]);
 		change.deletions = change.binary ? null : Number(match[2]);

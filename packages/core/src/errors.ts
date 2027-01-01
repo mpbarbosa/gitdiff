@@ -66,6 +66,14 @@ export class NoMergeBaseError extends GitError {
 	}
 }
 
+/** Staged and uncommitted changes need a working tree, which a bare repository has none of. */
+export class NoWorkTreeError extends GitError {
+	override name = 'NoWorkTreeError';
+	constructor(readonly path: string) {
+		super(`This repository has no working tree: ${path}`);
+	}
+}
+
 /** A value passed where a full commit hash was required. */
 export class InvalidHashError extends GitError {
 	override name = 'InvalidHashError';

@@ -21,7 +21,13 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 /** The parts of a Repository the UI uses, so tests can substitute their own. */
 export type RepositoryApi = Pick<
 	Repository,
-	'listCommits' | 'listRefs' | 'getCommit' | 'getDiff' | 'compare'
+	| 'listCommits'
+	| 'listRefs'
+	| 'getCommit'
+	| 'getDiff'
+	| 'compare'
+	| 'workingStatus'
+	| 'compareWorking'
 >;
 
 export interface CommitLog {
@@ -196,7 +202,7 @@ const CACHE_SIZE = 50;
  * Loads something slow, keyed by `key`, `delay` ms after the key settles, so that holding down j
  * does not start a git process per commit. Results are cached by key; null loads nothing.
  */
-function useDelayedLoad<T>(
+export function useDelayedLoad<T>(
 	key: string | null,
 	load: () => Promise<T>,
 	delay: number

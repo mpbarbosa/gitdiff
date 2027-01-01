@@ -128,6 +128,22 @@ Decisions made while building it:
 - **Large diffs**: a file with more than 400 changed lines is collapsed, and `e` expands every file. Highlighting and word marks are only computed for the files drawn.
 - **The external pager is left out.** gitdiff is a pager itself, and a pager over a live Ink screen means giving the terminal back and redrawing afterwards. It stays optional for later.
 
+### Staged and uncommitted changes (added after Phase 5)
+
+Up to two rows above HEAD in the commit list, as in gitk: **Uncommitted changes** (HEAD to the working tree) and **Staged changes** (HEAD to the index). With `m` either one is a side of a comparison, so any commit can be compared with the index or the working tree, and the index with the working tree.
+
+Decisions made while building it:
+
+- **Plumbing, never `git diff`.** `git diff` refreshes the index's file timestamps and writes them back, even with `GIT_OPTIONAL_LOCKS=0`; a test touches a file and checks the index is byte for byte the same afterwards. `diff-index` (from a commit) and `diff-files` (from the index) never write, and ignore the user's diff settings (`diff.context`, `diff.noprefix`, `diff.relative`, ...), which a test sets to prove it.
+- **Touched but unchanged files are dropped.** Without a refresh, plumbing lists a file whose timestamp changed as modified, with no line counts and no patch. Those entries are left out, so the list matches `git diff`.
+- **The working tree is compared, not just the index.** "Uncommitted" is `git diff HEAD`, which includes staged changes; the unstaged part alone (`git diff`) is the staged row compared with the uncommitted one. A comparison picked newest first is shown oldest first, and says so.
+- **Merge base** with a working row is the merge base of the commit and HEAD, like `git diff --merge-base <commit>` (git 2.30; gitdiff computes it itself, for git 2.24).
+- **When the rows show:** only when HEAD is listed and no filter picks commits by author, message, content or date, which the rows could not match. A path filter counts only changes to those paths. Not in a bare repository. Before the first commit, staged files compare with an empty tree.
+- **Refreshing:** the status and the selected row's diff are read again whenever the selection settles at the top of the list (on a working row or the first commit). Phase 7's file watching would replace this.
+- **Untracked files are left out**, as in `git diff`. Listing them means diffing each one with `--no-index`, and a directory nobody ignored (`node_modules`) could hold thousands.
+- **Binary sizes** on the working tree side come from the file on disk (`lstat`): its blob is not in the object database.
+- **Filter drivers** (`filter.<name>.clean`, such as Git LFS) that the user configured run on changed working-tree files, as they do for `git diff`. textconv and external diff programs stay off.
+
 ### Phase 6: Performance at scale (M)
 
 - Benchmark on a very large repo (the Linux kernel, about 1.3M commits).
